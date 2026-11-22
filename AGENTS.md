@@ -11,3 +11,4 @@
 - Column-guard trigger functions must be SECURITY INVOKER; inside SECURITY DEFINER `current_user` is the owner and the guard silently never fires. — Why: proven bypass fixed in migration 0009.
 - The inquiry cart is stored per account (`cartStorageKey(userId)`); the guest cart is wiped on sign-out/account switch. — Why: no cart leakage between people sharing a device.
 - Identity requests are revision-gated and private routes stay loading during session changes; cart values are hidden until their account key is loaded. — Why: delayed responses and pre-effect renders must not expose an earlier account.
+- AI endpoint authentication uses the shared fail-closed bearer verifier with Auth getUser. — Why: pinned edge SDK versions may not implement getClaims; verification errors must never bypass or crash access checks.

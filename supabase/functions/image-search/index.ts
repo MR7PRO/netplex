@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+import { requireUser } from "../_shared/require-user.ts";
 
 const SEARCH_SPECIALS = /[,().*%_\\"'`\[\]{}:]/g;
 function sanitizeSearchTerm(input: string, maxLength = 80): string {
@@ -14,19 +15,18 @@ const corsHeaders = {
 };
 
 
-async function requireUser(req: Request): Promise<string | null> {
-  const token = (req.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
-  if (!token) return null;
-  const c = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, { global: { headers: { Authorization: `Bearer ${token}` } } });
-  const { data, error } = await c.auth.getClaims(token);
-  return error || !data?.claims?.sub ? null : data.claims.sub as string;
-}
 const unauthorized = (h: Record<string,string>) => new Response(JSON.stringify({ error: "لازم تسجل دخول أول" }), { status: 401, headers: { ...h, "Content-Type": "application/json" } });
 
 serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
 
-  if (!(await requireUser(req))) return unauthorized(corsHeaders);
+  const userId = await requireUser(req, async (token) => {
+    const url = Deno.env.get("SUPABASE_URL");
+    const key = Deno.env.get("SUPABASE_ANON_KEY");
+    if (!url || !key) throw new Error("Auth configuration unavailable");
+    return await createClient(url, key).auth.getUser(token);
+  });
+  if (!userId) return unauthorized(corsHeaders);
   try {
     const { imageDataUrl } = await req.json();
     const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY");
@@ -37,10 +37,10 @@ serve(async (req) => {
       });
     }
 
-    const supabase = createClient(
-      Deno.env.get("SUPABASE_URL")!,
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!
-    );
+    const url = Deno.env.get("SUPABASE_URL");
+    const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+    if (!url || !key) throw new Error("Data configuration unavailable");
+    const supabase = createClient(url, key);
 
     // Ask Gemini vision to extract product identifiers as JSON
     const analysisResp = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
@@ -133,7 +133,7 @@ serve(async (req) => {
   } catch (e) {
     console.error("image-search error:", e);
     return new Response(
-      JSON.stringify({ error: e instanceof Error ? e.message : "حدث خطأ" }),
+      JSON.stringify({ error: "البحث بالصورة مش متاح هلأ، جرّب كمان شوي." }),
       { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   }
