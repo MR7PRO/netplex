@@ -85,6 +85,13 @@
       "when": 1794575071994,
       "tag": "0011_close_selected_security_gaps",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1795865032521,
+      "tag": "0012_guard_submission_review_and_listing_promo",
+      "breakpoints": true
     }
   ]
 }

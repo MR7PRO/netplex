@@ -1,0 +1,52 @@
+import { describe, it, expect } from "vitest";
+import { listingQualityTips, pricePosition } from "@/lib/listingQuality";
+import { saveDraftFields, loadDraftFields, clearDraftFields, moveItem, draftKey } from "@/lib/listingDraft";
+import { LISTING_STATUS, canSellerEditSubmission } from "@/lib/listingStatus";
+
+const f = { title: "iPhone", description: "", price_ils: 100, category_id: "c", region: "gaza", condition: "", brand: "", model: "" };
+
+describe("listing drafts", () => {
+  it("are isolated per account", () => {
+    saveDraftFields("u1", f);
+    expect(loadDraftFields("u1")?.f.title).toBe("iPhone");
+    expect(loadDraftFields("u2")).toBeNull();
+    clearDraftFields("u1");
+    expect(loadDraftFields("u1")).toBeNull();
+  });
+  it("ignores corrupt drafts", () => {
+    localStorage.setItem(draftKey("u3"), "{bad");
+    expect(loadDraftFields("u3")).toBeNull();
+  });
+});
+
+describe("image ordering", () => {
+  it("moves an image to cover position", () => expect(moveItem(["a", "b", "c"], 2, 0)).toEqual(["c", "a", "b"]));
+  it("ignores out-of-range moves", () => expect(moveItem(["a", "b"], 0, -1)).toEqual(["a", "b"]));
+});
+
+describe("quality tips", () => {
+  it("complete listing scores 100", () => {
+    const r = listingQualityTips({ title: "Apple iPhone 14 Pro 256GB", description: "x".repeat(60), brand: "Apple", model: "14 Pro", condition: "good", imageCount: 3 });
+    expect(r.score).toBe(100); expect(r.tips).toHaveLength(0);
+  });
+  it("asks for 3 images", () => {
+    expect(listingQualityTips({ imageCount: 1 }).tips.map((t) => t.key)).toContain("images");
+  });
+});
+
+describe("price position", () => {
+  it("flags prices far outside the market band", () => {
+    expect(pricePosition(500, 1000, 1500)).toBe("low");
+    expect(pricePosition(1200, 1000, 1500)).toBe("fair");
+    expect(pricePosition(2000, 1000, 1500)).toBe("high");
+    expect(pricePosition(1200, null, null)).toBe("unknown");
+  });
+});
+
+describe("states", () => {
+  it("only pending submissions are seller-editable and only available listings are public", () => {
+    expect(canSellerEditSubmission("pending")).toBe(true);
+    expect(canSellerEditSubmission("rejected")).toBe(false);
+    expect(Object.entries(LISTING_STATUS).filter(([, v]) => v.publiclyVisible).map(([k]) => k)).toEqual(["available"]);
+  });
+});

@@ -1,9 +1,13 @@
-import React, { useState, useEffect } from "react";
-import { useNavigate } from "react-router-dom";
+import React, { useState, useEffect, useRef } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { Upload, X, Loader2, Image as ImageIcon, AlertCircle, Eye } from "lucide-react";
+import { Upload, X, Loader2, AlertCircle, Eye, ChevronRight, ChevronLeft, RotateCcw, CheckCircle2, Lightbulb, Save } from "lucide-react";
+import { Progress } from "@/components/ui/progress";
+import SignedImage from "@/components/SignedImage";
+import { saveDraftFields, loadDraftFields, clearDraftFields, saveDraftImages, loadDraftImages, clearDraftImages, isDraftEmpty, moveItem, type DraftFields } from "@/lib/listingDraft";
+import { listingQualityTips, pricePosition } from "@/lib/listingQuality";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -71,8 +75,15 @@ const SellerSubmissionPage: React.FC = () => {
   const { toast } = useToast();
 
   const [categories, setCategories] = useState<Category[]>([]);
-  const [images, setImages] = useState<File[]>([]);
-  const [imagePreviews, setImagePreviews] = useState<string[]>([]);
+  type ImgItem = { id: string; file?: File; path?: string; preview?: string; status: "idle" | "uploading" | "done" | "failed" };
+  const [items, setItems] = useState<ImgItem[]>([]);
+  const [uploadDone, setUploadDone] = useState(0);
+  const [searchParams] = useSearchParams();
+  const editId = searchParams.get("edit");
+  const [draftRestored, setDraftRestored] = useState(false);
+  const [draftReady, setDraftReady] = useState(false);
+  const [marketBand, setMarketBand] = useState<{ p25: number; p75: number; median: number } | null>(null);
+  const newItem = (file: File): ImgItem => ({ id: crypto.randomUUID(), file, preview: URL.createObjectURL(file), status: "idle" });
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [needsSellerProfile, setNeedsSellerProfile] = useState(false);
 
@@ -119,12 +130,89 @@ const SellerSubmissionPage: React.FC = () => {
     fetchCategories();
   }, []);
 
+  // Restore draft (new listing) or load the pending submission (edit mode)
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    (async () => {
+      if (editId) {
+        const { data } = await supabase.from("submissions")
+          .select("title, description, price_ils, category_id, region, condition, brand, model, images, status")
+          .eq("id", editId).maybeSingle();
+        if (cancelled) return;
+        if (!data || data.status !== "pending") {
+          toast({ title: "ما بتقدر تعدّل هاد الطلب", description: "بس الطلبات قيد المراجعة قابلة للتعديل", variant: "destructive" });
+          navigate("/seller/dashboard");
+          return;
+        }
+        form.reset({
+          title: data.title, description: data.description || "", price_ils: Number(data.price_ils),
+          category_id: data.category_id || "", region: data.region, condition: data.condition || "",
+          brand: data.brand || "", model: data.model || "",
+        });
+        setItems((data.images || []).map((path) => ({ id: crypto.randomUUID(), path, status: "done" as const })));
+      } else {
+        const d = loadDraftFields(user.id);
+        const files = await loadDraftImages(user.id);
+        if (cancelled) return;
+        if (d && !isDraftEmpty(d.f)) { form.reset(d.f); setDraftRestored(true); }
+        if (files.length) { setItems(files.slice(0, MAX_IMAGES).map(newItem)); setDraftRestored(true); }
+      }
+      setDraftReady(true);
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id, editId]);
+
+  // Autosave draft fields (debounced) — new listings only
+  useEffect(() => {
+    if (!user || editId || !draftReady) return;
+    let t: ReturnType<typeof setTimeout>;
+    const sub = form.watch((v) => {
+      clearTimeout(t);
+      t = setTimeout(() => saveDraftFields(user.id, v as DraftFields), 500);
+    });
+    return () => { clearTimeout(t); sub.unsubscribe(); };
+  }, [user, editId, draftReady, form]);
+
+  // Autosave draft images
+  const filesSig = items.map((i) => i.id).join(",");
+  useEffect(() => {
+    if (!user || editId || !draftReady) return;
+    saveDraftImages(user.id, items.filter((i) => i.file).map((i) => i.file as File));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filesSig, draftReady]);
+
+  const discardDraft = () => {
+    if (!user) return;
+    clearDraftFields(user.id); clearDraftImages(user.id);
+    form.reset({ title: "", description: "", price_ils: 0, category_id: "", region: "", condition: "", brand: "", model: "" });
+    setItems([]); setDraftRestored(false);
+  };
+
+  // Passive market price band using the existing get_price_stats RPC
+  const wBrand = form.watch("brand"), wModel = form.watch("model"), wCond = form.watch("condition");
+  useEffect(() => {
+    if (!wBrand?.trim() || !wModel?.trim()) { setMarketBand(null); return; }
+    const t = setTimeout(async () => {
+      const { data } = await supabase.rpc("get_price_stats", {
+        p_brand: wBrand, p_model: wModel, p_condition: (wCond as ItemCondition) || null,
+      });
+      const row = Array.isArray(data) ? data[0] : data;
+      setMarketBand(row && row.sample_count >= 3 && row.price_median
+        ? { p25: Number(row.price_p25 ?? row.price_min), p75: Number(row.price_p75 ?? row.price_max), median: Number(row.price_median) }
+        : null);
+    }, 600);
+    return () => clearTimeout(t);
+  }, [wBrand, wModel, wCond]);
+
   const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
+    e.target.value = "";
     const validFiles: File[] = [];
 
     for (const file of files) {
-      if (images.length + validFiles.length >= MAX_IMAGES) {
+      if (items.length + validFiles.length >= MAX_IMAGES) {
         toast({
           title: `الحد الأقصى ${MAX_IMAGES} صور`,
           variant: "destructive",
@@ -153,23 +241,30 @@ const SellerSubmissionPage: React.FC = () => {
       validFiles.push(file);
     }
 
-    if (validFiles.length > 0) {
-      setImages((prev) => [...prev, ...validFiles]);
-
-      // Create previews
-      validFiles.forEach((file) => {
-        const reader = new FileReader();
-        reader.onload = (e) => {
-          setImagePreviews((prev) => [...prev, e.target?.result as string]);
-        };
-        reader.readAsDataURL(file);
-      });
-    }
+    if (validFiles.length > 0) setItems((prev) => [...prev, ...validFiles.map(newItem)]);
   };
 
-  const removeImage = (index: number) => {
-    setImages((prev) => prev.filter((_, i) => i !== index));
-    setImagePreviews((prev) => prev.filter((_, i) => i !== index));
+  const removeImage = (index: number) => setItems((prev) => prev.filter((_, i) => i !== index));
+  const moveImage = (from: number, to: number) => setItems((prev) => moveItem(prev, from, to));
+
+  const uploadOne = async (it: ImgItem): Promise<ImgItem> => {
+    if (it.path || !it.file || !user) return it;
+    setItems((prev) => prev.map((x) => (x.id === it.id ? { ...x, status: "uploading" } : x)));
+    try {
+      const file = await convertToWebP(it.file);
+      const ext = file.name.split(".").pop();
+      const path = `${user.id}/${Date.now()}-${Math.random().toString(36).substring(7)}.${ext}`;
+      const { error } = await supabase.storage.from("listings").upload(path, file, { contentType: file.type });
+      if (error) throw error;
+      const done = { ...it, path, status: "done" as const };
+      setItems((prev) => prev.map((x) => (x.id === it.id ? done : x)));
+      return done;
+    } catch (err) {
+      console.error("Upload error:", err);
+      const failed = { ...it, status: "failed" as const };
+      setItems((prev) => prev.map((x) => (x.id === it.id ? failed : x)));
+      return failed;
+    }
   };
 
   const createSellerProfile = async () => {
@@ -221,7 +316,7 @@ const SellerSubmissionPage: React.FC = () => {
       return;
     }
 
-    if (images.length === 0) {
+    if (items.length === 0) {
       toast({
         title: "يرجى إضافة صورة واحدة على الأقل",
         variant: "destructive",
@@ -232,40 +327,22 @@ const SellerSubmissionPage: React.FC = () => {
     setIsSubmitting(true);
 
     try {
-      // Upload images
-      const imageUrls: string[] = [];
-      for (const original of images) {
-        // Compress & convert to WebP client-side before upload for perf/SEO.
-        const file = await convertToWebP(original);
-        const fileExt = file.name.split(".").pop();
-        const fileName = `${user.id}/${Date.now()}-${Math.random().toString(36).substring(7)}.${fileExt}`;
-
-        const { error: uploadError } = await supabase.storage
-          .from("listings")
-          .upload(fileName, file, { contentType: file.type });
-
-        if (uploadError) {
-          console.error("Upload error:", uploadError);
-          continue;
-        }
-
-        // Store the file path (not public URL) since bucket is now private
-        imageUrls.push(fileName);
+      // Upload only images not uploaded yet (retry-safe, keeps order)
+      setUploadDone(items.filter((i) => i.path).length);
+      const results: ImgItem[] = [];
+      for (const it of items) {
+        const r = await uploadOne(it);
+        results.push(r);
+        setUploadDone((n) => (r.path && !it.path ? n + 1 : n));
       }
-
-      if (imageUrls.length === 0) {
-        toast({
-          title: "فشل رفع الصور",
-          description: "يرجى المحاولة لاحقاً",
-          variant: "destructive",
-        });
+      if (results.some((r) => !r.path)) {
+        toast({ title: "في صور ما انرفعت", description: "اضغط إعادة المحاولة على الصورة أو أرسل مرة ثانية", variant: "destructive" });
         setIsSubmitting(false);
         return;
       }
+      const imageUrls = results.map((r) => r.path as string);
 
-      // Create submission
-      const { error } = await supabase.from("submissions").insert({
-        seller_id: seller.id,
+      const payload = {
         title: data.title,
         description: data.description || null,
         price_ils: data.price_ils,
@@ -275,7 +352,10 @@ const SellerSubmissionPage: React.FC = () => {
         brand: data.brand || null,
         model: data.model || null,
         images: imageUrls,
-      });
+      };
+      const { error } = editId
+        ? await supabase.from("submissions").update(payload).eq("id", editId).eq("status", "pending")
+        : await supabase.from("submissions").insert({ ...payload, seller_id: seller.id });
 
       if (error) {
         console.error("Submission error:", error);
@@ -285,8 +365,9 @@ const SellerSubmissionPage: React.FC = () => {
           variant: "destructive",
         });
       } else {
+        if (!editId) { clearDraftFields(user.id); clearDraftImages(user.id); }
         toast({
-          title: "تم إرسال طلبك بنجاح!",
+          title: editId ? "تم حفظ التعديلات" : "تم إرسال طلبك بنجاح!",
           description: "سيتم مراجعته ونشره قريباً",
         });
         navigate("/seller/dashboard");
@@ -368,10 +449,18 @@ const SellerSubmissionPage: React.FC = () => {
   return (
     <Layout>
       <div className="container mx-auto px-4 py-8 max-w-2xl">
-        <h1 className="text-2xl font-bold mb-2">أضف منتج جديد</h1>
-        <p className="text-muted-foreground mb-8">
+        <h1 className="text-2xl font-bold mb-2">{editId ? "تعديل طلب النشر" : "أضف منتج جديد"}</h1>
+        <p className="text-muted-foreground mb-4">
           سيتم مراجعة منتجك قبل النشر
         </p>
+        {!editId && (
+          <div className="flex items-center justify-between gap-2 mb-6 text-xs text-muted-foreground">
+            <span className="flex items-center gap-1"><Save className="h-3.5 w-3.5" /> المسودة بتنحفظ تلقائياً على هاد الجهاز</span>
+            {draftRestored && (
+              <Button type="button" variant="ghost" size="sm" onClick={discardDraft}>مسح المسودة</Button>
+            )}
+          </div>
+        )}
 
         <Form {...form}>
           <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
@@ -380,33 +469,54 @@ const SellerSubmissionPage: React.FC = () => {
               <label className="text-sm font-medium mb-2 block">
                 الصور * (حتى {MAX_IMAGES} صور)
               </label>
+              <p className="text-xs text-muted-foreground mb-2">أول صورة هي صورة الغلاف. استخدم الأسهم لترتيب الصور.</p>
               <div className="grid grid-cols-3 gap-3">
-                {imagePreviews.map((preview, index) => (
-                  <div key={index} className="aspect-square relative rounded-lg overflow-hidden border">
-                    <img src={preview} alt="" className="w-full h-full object-cover" />
-                    <button
-                      type="button"
-                      onClick={() => removeImage(index)}
-                      className="absolute top-1 left-1 p-1 bg-destructive text-destructive-foreground rounded-full"
-                    >
-                      <X className="h-3 w-3" />
+                {items.map((it, index) => (
+                  <div key={it.id} className="aspect-square relative rounded-lg overflow-hidden border bg-muted">
+                    {it.preview
+                      ? <img src={it.preview} alt={`صورة ${index + 1}`} className="w-full h-full object-cover" />
+                      : <SignedImage src={it.path} alt={`صورة ${index + 1}`} className="w-full h-full object-cover" />}
+                    {index === 0 && (
+                      <span className="absolute top-1 right-1 rounded bg-primary px-1.5 py-0.5 text-[10px] font-bold text-primary-foreground">الغلاف</span>
+                    )}
+                    {it.status === "uploading" && (
+                      <div className="absolute inset-0 flex items-center justify-center bg-background/60"><Loader2 className="h-6 w-6 animate-spin text-primary" /></div>
+                    )}
+                    {it.status === "failed" && (
+                      <button type="button" onClick={() => uploadOne(it)} aria-label="إعادة رفع الصورة"
+                        className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-destructive/80 text-destructive-foreground text-xs font-semibold">
+                        <RotateCcw className="h-5 w-5" /> إعادة المحاولة
+                      </button>
+                    )}
+                    {it.status === "done" && it.file && (
+                      <CheckCircle2 className="absolute bottom-1 right-1 h-4 w-4 text-success" aria-label="تم الرفع" />
+                    )}
+                    <button type="button" onClick={() => removeImage(index)} aria-label="حذف الصورة"
+                      className="absolute top-1 left-1 h-7 w-7 flex items-center justify-center bg-destructive text-destructive-foreground rounded-full">
+                      <X className="h-3.5 w-3.5" />
                     </button>
+                    <div className="absolute bottom-1 left-1 flex gap-1">
+                      <button type="button" disabled={index === 0} onClick={() => moveImage(index, index - 1)} aria-label="تقديم الصورة"
+                        className="h-7 w-7 flex items-center justify-center rounded-full bg-background/90 disabled:opacity-40"><ChevronRight className="h-4 w-4" /></button>
+                      <button type="button" disabled={index === items.length - 1} onClick={() => moveImage(index, index + 1)} aria-label="تأخير الصورة"
+                        className="h-7 w-7 flex items-center justify-center rounded-full bg-background/90 disabled:opacity-40"><ChevronLeft className="h-4 w-4" /></button>
+                    </div>
                   </div>
                 ))}
-                {images.length < MAX_IMAGES && (
+                {items.length < MAX_IMAGES && (
                   <label className="aspect-square rounded-lg border-2 border-dashed border-muted-foreground/30 flex flex-col items-center justify-center cursor-pointer hover:border-primary transition-colors">
                     <Upload className="h-6 w-6 text-muted-foreground mb-1" />
                     <span className="text-xs text-muted-foreground">إضافة صورة</span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      multiple
-                      onChange={handleImageChange}
-                      className="hidden"
-                    />
+                    <input type="file" accept="image/*" multiple onChange={handleImageChange} className="sr-only" />
                   </label>
                 )}
               </div>
+              {isSubmitting && items.length > 0 && (
+                <div className="mt-3 space-y-1">
+                  <Progress value={(uploadDone / items.length) * 100} aria-label="تقدم رفع الصور" />
+                  <p className="text-xs text-muted-foreground">رفع الصور: {uploadDone} من {items.length}</p>
+                </div>
+              )}
             </div>
 
             {/* Title */}
@@ -425,7 +535,7 @@ const SellerSubmissionPage: React.FC = () => {
             />
 
             {/* Category & Region */}
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <FormField
                 control={form.control}
                 name="category_id"
@@ -478,7 +588,7 @@ const SellerSubmissionPage: React.FC = () => {
             </div>
 
             {/* Price & Condition */}
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <FormField
                 control={form.control}
                 name="price_ils"
@@ -486,7 +596,7 @@ const SellerSubmissionPage: React.FC = () => {
                   <FormItem>
                     <FormLabel>السعر (₪) *</FormLabel>
                     <FormControl>
-                      <Input type="number" placeholder="0" {...field} />
+                      <Input type="number" inputMode="numeric" placeholder="0" {...field} />
                     </FormControl>
                     <div className="mt-2">
                       <PriceSuggestionButton
@@ -496,6 +606,17 @@ const SellerSubmissionPage: React.FC = () => {
                         onSuggest={(price) => form.setValue("price_ils", price, { shouldValidate: true })}
                       />
                     </div>
+                    {marketBand && (() => {
+                      const pos = pricePosition(Number(form.watch("price_ils") || 0), marketBand.p25, marketBand.p75);
+                      return (
+                        <p className={`mt-2 text-xs ${pos === "fair" ? "text-success" : pos === "unknown" ? "text-muted-foreground" : "text-warning"}`}>
+                          السوق: ₪{Math.round(marketBand.p25).toLocaleString()} – ₪{Math.round(marketBand.p75).toLocaleString()}
+                          {pos === "low" && " · سعرك أقل بكثير من السوق"}
+                          {pos === "high" && " · سعرك أعلى بكثير من السوق"}
+                          {pos === "fair" && " · سعرك ضمن السوق"}
+                        </p>
+                      );
+                    })()}
                     {idGate.requiresVerification(Number(form.watch("price_ils") || 0)) && (
                       <Alert variant="destructive" className="mt-2">
                         <ShieldAlert className="h-4 w-4" />
@@ -539,7 +660,7 @@ const SellerSubmissionPage: React.FC = () => {
             </div>
 
             {/* Brand & Model */}
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <FormField
                 control={form.control}
                 name="brand"
@@ -582,7 +703,7 @@ const SellerSubmissionPage: React.FC = () => {
                       brand={form.watch("brand")}
                       model={form.watch("model")}
                       condition={form.watch("condition")}
-                      imageFile={images[0] || null}
+                      imageFile={items[0]?.file || null}
                       onGenerated={(desc) => form.setValue("description", desc, { shouldValidate: true })}
                     />
                   </div>
@@ -602,6 +723,23 @@ const SellerSubmissionPage: React.FC = () => {
             />
 
 
+            {(() => {
+              const q = listingQualityTips({ ...form.watch(), imageCount: items.length });
+              if (q.tips.length === 0) return null;
+              return (
+                <div className="rounded-lg border p-4 space-y-2">
+                  <div className="flex items-center justify-between text-sm font-semibold">
+                    <span className="flex items-center gap-1"><Lightbulb className="h-4 w-4 text-warning" /> نصائح لإعلان أقوى</span>
+                    <span className="text-muted-foreground">{q.score}%</span>
+                  </div>
+                  <Progress value={q.score} aria-label="جودة الإعلان" />
+                  <ul className="list-disc pr-5 text-xs text-muted-foreground space-y-1">
+                    {q.tips.map((t) => <li key={t.key}>{t.text}</li>)}
+                  </ul>
+                </div>
+              );
+            })()}
+
             <Alert>
               <AlertCircle className="h-4 w-4" />
               <AlertTitle>ملاحظة</AlertTitle>
@@ -611,7 +749,7 @@ const SellerSubmissionPage: React.FC = () => {
             </Alert>
 
             {/* Preview & Submit */}
-            <div className="flex gap-3">
+            <div className="flex flex-col sm:flex-row gap-3">
               <Dialog>
                 <DialogTrigger asChild>
                   <Button type="button" variant="outline" className="flex-1" size="lg">
@@ -624,11 +762,20 @@ const SellerSubmissionPage: React.FC = () => {
                     <DialogTitle>معاينة المنتج</DialogTitle>
                   </DialogHeader>
                   <div className="space-y-4">
-                    {imagePreviews.length > 0 && (
-                      <div className="aspect-video rounded-lg overflow-hidden bg-muted">
-                        <img src={imagePreviews[0]} alt="" className="w-full h-full object-cover" />
+                    {items.length > 0 && (
+                      <div className="flex gap-2 overflow-x-auto snap-x">
+                        {items.map((it, i) => (
+                          <div key={it.id} className="aspect-square w-48 shrink-0 snap-start rounded-lg overflow-hidden bg-muted">
+                            {it.preview
+                              ? <img src={it.preview} alt={`صورة ${i + 1}`} className="w-full h-full object-cover" />
+                              : <SignedImage src={it.path} alt={`صورة ${i + 1}`} className="w-full h-full object-cover" />}
+                          </div>
+                        ))}
                       </div>
                     )}
+                    <p className="text-xs text-muted-foreground">
+                      {[categories.find((c) => c.id === form.watch("category_id"))?.name_ar, REGIONS.find((r) => r.value === form.watch("region"))?.label_ar].filter(Boolean).join(" · ")}
+                    </p>
                     <h3 className="text-lg font-bold">{form.watch("title") || "عنوان المنتج"}</h3>
                     <p className="text-2xl font-bold text-primary">
                       ₪{(form.watch("price_ils") || 0).toLocaleString("he-IL")}
@@ -655,7 +802,7 @@ const SellerSubmissionPage: React.FC = () => {
                 size="lg"
               >
                 {isSubmitting && <Loader2 className="h-4 w-4 ml-2 animate-spin" />}
-                إرسال للمراجعة
+                {editId ? "حفظ التعديلات" : "إرسال للمراجعة"}
               </Button>
             </div>
           </form>
