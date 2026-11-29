@@ -92,6 +92,13 @@
       "when": 1795865032521,
       "tag": "0012_guard_submission_review_and_listing_promo",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1795928960650,
+      "tag": "0013_atomic_moderated_listing_approvals",
+      "breakpoints": true
     }
   ]
 }

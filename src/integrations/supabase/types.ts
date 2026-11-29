@@ -1157,6 +1157,7 @@ export type Database = {
           reviewed_by: string | null
           seller_id: string
           status: Database["public"]["Enums"]["submission_status"] | null
+          target_listing_id: string | null
           title: string
         }
         Insert: {
@@ -1175,6 +1176,7 @@ export type Database = {
           reviewed_by?: string | null
           seller_id: string
           status?: Database["public"]["Enums"]["submission_status"] | null
+          target_listing_id?: string | null
           title: string
         }
         Update: {
@@ -1193,6 +1195,7 @@ export type Database = {
           reviewed_by?: string | null
           seller_id?: string
           status?: Database["public"]["Enums"]["submission_status"] | null
+          target_listing_id?: string | null
           title?: string
         }
         Relationships: [
@@ -1215,6 +1218,13 @@ export type Database = {
             columns: ["seller_id"]
             isOneToOne: false
             referencedRelation: "sellers_public"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "submissions_target_listing_id_fkey"
+            columns: ["target_listing_id"]
+            isOneToOne: false
+            referencedRelation: "listings"
             referencedColumns: ["id"]
           },
         ]
@@ -1316,6 +1326,10 @@ export type Database = {
       }
     }
     Functions: {
+      approve_submission: {
+        Args: { p_edits?: Json; p_notes?: string; p_submission_id: string }
+        Returns: string
+      }
       ar_norm: { Args: { t: string }; Returns: string }
       calculate_listing_rank: {
         Args: {
