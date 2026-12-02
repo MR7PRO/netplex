@@ -24,6 +24,7 @@ export type Database = {
           entity_type: string
           id: string
         }
+        ComputedFields: never
         Insert: {
           action: string
           admin_id: string
@@ -57,6 +58,7 @@ export type Database = {
           used_at: string | null
           used_by: string | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string | null
           created_by: string
@@ -99,6 +101,7 @@ export type Database = {
           updated_at: string
           winner_user_id: string | null
         }
+        ComputedFields: never
         Insert: {
           bid_count?: number
           created_at?: string
@@ -161,6 +164,7 @@ export type Database = {
           created_at: string
           id: string
         }
+        ComputedFields: never
         Insert: {
           amount_ils: number
           auction_id: string
@@ -196,6 +200,7 @@ export type Database = {
           slug: string
           sort_order: number | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string | null
           icon?: string | null
@@ -235,6 +240,7 @@ export type Database = {
           listing_id: string | null
           seller_id: string
         }
+        ComputedFields: never
         Insert: {
           buyer_id: string
           created_at?: string
@@ -268,6 +274,7 @@ export type Database = {
           status: Database["public"]["Enums"]["deal_status"]
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           agreed_price_ils: number
           buyer_confirmed_received_at?: string | null
@@ -329,6 +336,7 @@ export type Database = {
           is_admin: boolean
           sender_id: string
         }
+        ComputedFields: never
         Insert: {
           body: string
           created_at?: string
@@ -372,6 +380,7 @@ export type Database = {
           title: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           admin_notes?: string | null
           amount_ils?: number | null
@@ -420,6 +429,7 @@ export type Database = {
           updated_at: string
           value: string
         }
+        ComputedFields: never
         Insert: {
           key: string
           updated_at?: string
@@ -440,6 +450,7 @@ export type Database = {
           listing_id: string
           user_id: string | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string | null
           event_type: string
@@ -491,6 +502,7 @@ export type Database = {
           view_count: number | null
           whatsapp_click_count: number | null
         }
+        ComputedFields: never
         Insert: {
           auto_accept_price?: number | null
           auto_reject_price?: number | null
@@ -583,6 +595,7 @@ export type Database = {
           read_at: string | null
           sender_id: string
         }
+        ComputedFields: never
         Insert: {
           body: string
           conversation_id: string
@@ -621,6 +634,7 @@ export type Database = {
           type: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           body?: string | null
           created_at?: string
@@ -655,6 +669,7 @@ export type Database = {
           offer_price_ils: number
           status: Database["public"]["Enums"]["offer_status"] | null
         }
+        ComputedFields: never
         Insert: {
           buyer_id: string
           created_at?: string | null
@@ -687,17 +702,18 @@ export type Database = {
         Row: {
           key: string
           updated_at: string
-          value: Json
+          value: NonNullable<Json>
         }
+        ComputedFields: never
         Insert: {
           key: string
           updated_at?: string
-          value: Json
+          value: NonNullable<Json>
         }
         Update: {
           key?: string
           updated_at?: string
-          value?: Json
+          value?: NonNullable<Json>
         }
         Relationships: []
       }
@@ -715,6 +731,7 @@ export type Database = {
           role: Database["public"]["Enums"]["user_role"] | null
           updated_at: string | null
         }
+        ComputedFields: never
         Insert: {
           avatar_url?: string | null
           created_at?: string | null
@@ -768,6 +785,7 @@ export type Database = {
           start_at: string | null
           type: Database["public"]["Enums"]["promotion_type"]
         }
+        ComputedFields: never
         Insert: {
           created_at?: string | null
           end_at: string
@@ -806,6 +824,7 @@ export type Database = {
           user_agent: string | null
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           auth: string
           created_at?: string
@@ -838,6 +857,7 @@ export type Database = {
           reviewed_by: string | null
           status: Database["public"]["Enums"]["report_status"] | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string | null
           details?: string | null
@@ -881,6 +901,7 @@ export type Database = {
           reviewer_id: string
           seller_id: string
         }
+        ComputedFields: never
         Insert: {
           comment?: string | null
           created_at?: string | null
@@ -932,6 +953,7 @@ export type Database = {
           listing_id: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string | null
           id?: string
@@ -971,6 +993,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           alerts_enabled?: boolean
           brand?: string | null
@@ -1012,6 +1035,7 @@ export type Database = {
           id: string
           seller_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           follower_id: string
@@ -1041,6 +1065,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           admin_notes?: string | null
           created_at?: string
@@ -1087,6 +1112,7 @@ export type Database = {
           verified: boolean | null
           whatsapp: string | null
         }
+        ComputedFields: never
         Insert: {
           bio?: string | null
           cover_url?: string | null
@@ -1126,6 +1152,7 @@ export type Database = {
           phone: string
           submission_count: number | null
         }
+        ComputedFields: never
         Insert: {
           date?: string | null
           id?: string
@@ -1160,6 +1187,7 @@ export type Database = {
           target_listing_id: string | null
           title: string
         }
+        ComputedFields: never
         Insert: {
           admin_notes?: string | null
           brand?: string | null
@@ -1236,6 +1264,7 @@ export type Database = {
           role: Database["public"]["Enums"]["app_role"]
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string | null
           id?: string
@@ -1261,6 +1290,7 @@ export type Database = {
           role: Database["public"]["Enums"]["user_role"] | null
           updated_at: string | null
         }
+        ComputedFields: never
         Insert: {
           avatar_url?: string | null
           created_at?: string | null
@@ -1294,6 +1324,7 @@ export type Database = {
           user_id: string | null
           verified: boolean | null
         }
+        ComputedFields: never
         Insert: {
           bio?: string | null
           cover_url?: string | null
@@ -1399,7 +1430,7 @@ export type Database = {
       is_admin: { Args: { _user_id: string }; Returns: boolean }
       is_sub_admin: { Args: { _user_id: string }; Returns: boolean }
       listing_brand_models: {
-        Args: never
+        Args: Record<PropertyKey, never>
         Returns: {
           brand: string
           model: string
