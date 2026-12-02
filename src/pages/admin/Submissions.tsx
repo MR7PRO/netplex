@@ -130,42 +130,15 @@ export default function AdminSubmissions() {
     setProcessing(true);
 
     try {
-      // Create listing from submission
-      const { error: listingError } = await supabase.from("listings").insert({
-        seller_id: selectedSubmission.seller_id,
-        submission_id: selectedSubmission.id,
-        title: dialogMode === "edit" ? editTitle : selectedSubmission.title,
-        description: dialogMode === "edit" ? editDescription : selectedSubmission.description,
-        price_ils: dialogMode === "edit" ? parseFloat(editPrice) : selectedSubmission.price_ils,
-        condition: dialogMode === "edit" ? editCondition : selectedSubmission.condition,
-        region: dialogMode === "edit" ? editRegion : selectedSubmission.region,
-        images: selectedSubmission.images,
-        category_id: selectedSubmission.category_id,
-        brand: selectedSubmission.brand,
-        model: selectedSubmission.model,
-        published_at: new Date().toISOString(),
+      const { error } = await supabase.rpc("approve_submission", {
+        p_submission_id: selectedSubmission.id,
+        p_notes: adminNotes || null,
+        p_edits: dialogMode === "edit" ? {
+          title: editTitle.trim(), description: editDescription,
+          price_ils: Number(editPrice), condition: editCondition, region: editRegion,
+        } : {},
       });
-
-      if (listingError) throw listingError;
-
-      // Update submission status
-      await supabase
-        .from("submissions")
-        .update({
-          status: "approved",
-          admin_notes: adminNotes || null,
-          reviewed_at: new Date().toISOString(),
-          reviewed_by: user.id,
-        })
-        .eq("id", selectedSubmission.id);
-
-      // Log audit
-      await logAction({
-        action: "submission_approved",
-        entityType: "submission",
-        entityId: selectedSubmission.id,
-        details: { title: selectedSubmission.title },
-      });
+      if (error) throw error;
 
       toast({ title: "تمت الموافقة ونشر الإعلان" });
       setDialogOpen(false);
@@ -183,7 +156,7 @@ export default function AdminSubmissions() {
     setProcessing(true);
 
     try {
-      await supabase
+      const { data, error } = await supabase
         .from("submissions")
         .update({
           status: "rejected",
@@ -191,7 +164,9 @@ export default function AdminSubmissions() {
           reviewed_at: new Date().toISOString(),
           reviewed_by: user.id,
         })
-        .eq("id", selectedSubmission.id);
+        .eq("id", selectedSubmission.id).eq("status", "pending").select("id");
+      if (error) throw error;
+      if (!data?.length) throw new Error("الطلب مش قيد المراجعة");
 
       await logAction({
         action: "submission_rejected",
@@ -216,7 +191,7 @@ export default function AdminSubmissions() {
     setProcessing(true);
 
     try {
-      await supabase
+      const { data, error } = await supabase
         .from("submissions")
         .update({
           title: editTitle,
@@ -226,7 +201,9 @@ export default function AdminSubmissions() {
           region: editRegion,
           admin_notes: adminNotes || null,
         })
-        .eq("id", selectedSubmission.id);
+        .eq("id", selectedSubmission.id).eq("status", "pending").select("id");
+      if (error) throw error;
+      if (!data?.length) throw new Error("الطلب مش قيد المراجعة");
 
       await logAction({
         action: "submission_edited",
@@ -249,7 +226,7 @@ export default function AdminSubmissions() {
   const toggleSelect = (id: string) => {
     setSelectedIds(prev => {
       const next = new Set(prev);
-      next.has(id) ? next.delete(id) : next.add(id);
+      if (next.has(id)) next.delete(id); else next.add(id);
       return next;
     });
   };
@@ -268,20 +245,14 @@ export default function AdminSubmissions() {
     if (selectedIds.size === 0 || !user) return;
     setBulkProcessing(true);
     const pending = submissions.filter(s => selectedIds.has(s.id) && s.status === "pending");
+    let succeeded = 0;
     for (const sub of pending) {
-      try {
-        await supabase.from("listings").insert({
-          seller_id: sub.seller_id, submission_id: sub.id, title: sub.title,
-          description: sub.description, price_ils: sub.price_ils, condition: sub.condition,
-          region: sub.region, images: sub.images, category_id: sub.category_id,
-          brand: sub.brand, model: sub.model, published_at: new Date().toISOString(),
-        });
-        await supabase.from("submissions").update({
-          status: "approved", reviewed_at: new Date().toISOString(), reviewed_by: user.id,
-        }).eq("id", sub.id);
-      } catch {}
+      const { error } = await supabase.rpc("approve_submission", { p_submission_id: sub.id });
+      if (!error) succeeded++;
     }
-    toast({ title: `تمت الموافقة على ${pending.length} طلب` });
+    toast({ title: `تمت الموافقة على ${succeeded} طلب`,
+      description: succeeded < pending.length ? `تعذّر نشر ${pending.length - succeeded} طلب؛ راجع البيانات وحاول مرة ثانية` : undefined,
+      variant: succeeded < pending.length ? "destructive" : "default" });
     setSelectedIds(new Set());
     setBulkProcessing(false);
     fetchSubmissions();
@@ -291,12 +262,17 @@ export default function AdminSubmissions() {
     if (selectedIds.size === 0 || !user) return;
     setBulkProcessing(true);
     const pending = submissions.filter(s => selectedIds.has(s.id) && s.status === "pending");
+    let succeeded = 0;
     for (const sub of pending) {
-      await supabase.from("submissions").update({
+      const { data, error } = await supabase.from("submissions").update({
         status: "rejected", reviewed_at: new Date().toISOString(), reviewed_by: user.id,
-      }).eq("id", sub.id);
+      }).eq("id", sub.id).eq("status", "pending").select("id");
+      if (!error && data?.length) {
+        succeeded++;
+        await logAction({ action: "submission_rejected", entityType: "submission", entityId: sub.id });
+      }
     }
-    toast({ title: `تم رفض ${pending.length} طلب` });
+    toast({ title: `تم رفض ${succeeded} طلب`, variant: succeeded < pending.length ? "destructive" : "default" });
     setSelectedIds(new Set());
     setBulkProcessing(false);
     fetchSubmissions();

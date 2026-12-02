@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { z } from "zod";
+import { submissionSchema, type SubmissionFormData } from "@/lib/listingValidation";
 import { Upload, X, Loader2, AlertCircle, Eye, ChevronRight, ChevronLeft, RotateCcw, CheckCircle2, Lightbulb, Save } from "lucide-react";
 import { Progress } from "@/components/ui/progress";
 import SignedImage from "@/components/SignedImage";
@@ -53,19 +53,6 @@ interface Category {
   name_ar: string;
 }
 
-const submissionSchema = z.object({
-  title: z.string().min(5, "العنوان يجب أن يكون 5 أحرف على الأقل").max(100, "العنوان طويل جداً"),
-  description: z.string().max(2000, "الوصف طويل جداً").optional(),
-  price_ils: z.coerce.number().min(1, "يرجى إدخال السعر").max(1000000, "السعر كبير جداً"),
-  category_id: z.string().min(1, "يرجى اختيار القسم"),
-  region: z.string().min(1, "يرجى اختيار المنطقة"),
-  condition: z.string().min(1, "يرجى اختيار الحالة"),
-  brand: z.string().max(50, "اسم الماركة طويل جداً").optional(),
-  model: z.string().max(50, "اسم الموديل طويل جداً").optional(),
-});
-
-type SubmissionFormData = z.infer<typeof submissionSchema>;
-
 const MAX_IMAGES = 6;
 const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5MB
 
@@ -80,6 +67,13 @@ const SellerSubmissionPage: React.FC = () => {
   const [uploadDone, setUploadDone] = useState(0);
   const [searchParams] = useSearchParams();
   const editId = searchParams.get("edit");
+  const listingId = searchParams.get("listing");
+  const copyId = searchParams.get("copy");
+  const draftScope = user ? `${user.id}${editId ? `:edit:${editId}` : listingId ? `:listing:${listingId}` : copyId ? `:copy:${copyId}` : ""}` : "";
+  const [readyScope, setReadyScope] = useState("");
+  const [draftSaveFailed, setDraftSaveFailed] = useState(false);
+  const submitLock = useRef(false);
+  const submitted = useRef(false);
   const [draftRestored, setDraftRestored] = useState(false);
   const [draftReady, setDraftReady] = useState(false);
   const [marketBand, setMarketBand] = useState<{ p25: number; p75: number; median: number } | null>(null);
@@ -135,57 +129,66 @@ const SellerSubmissionPage: React.FC = () => {
     if (!user) return;
     let cancelled = false;
     (async () => {
-      if (editId) {
-        const { data } = await supabase.from("submissions")
+      setDraftReady(false);
+      setDraftRestored(false);
+      setItems([]);
+      submitted.current = false;
+      if (editId || listingId || copyId) {
+        if (!seller) return;
+        const { data } = await supabase.from(editId ? "submissions" : "listings")
           .select("title, description, price_ils, category_id, region, condition, brand, model, images, status")
-          .eq("id", editId).maybeSingle();
+          .eq("id", editId || listingId || copyId || "").eq("seller_id", seller.id).maybeSingle();
         if (cancelled) return;
-        if (!data || data.status !== "pending") {
+        if (!data || (editId && data.status !== "pending")) {
           toast({ title: "ما بتقدر تعدّل هاد الطلب", description: "بس الطلبات قيد المراجعة قابلة للتعديل", variant: "destructive" });
           navigate("/seller/dashboard");
           return;
         }
         form.reset({
           title: data.title, description: data.description || "", price_ils: Number(data.price_ils),
-          category_id: data.category_id || "", region: data.region, condition: data.condition || "",
+          category_id: data.category_id || "", region: data.region, condition: data.condition || "good",
           brand: data.brand || "", model: data.model || "",
         });
-        setItems((data.images || []).map((path) => ({ id: crypto.randomUUID(), path, status: "done" as const })));
-      } else {
-        const d = loadDraftFields(user.id);
-        const files = await loadDraftImages(user.id);
-        if (cancelled) return;
-        if (d && !isDraftEmpty(d.f)) { form.reset(d.f); setDraftRestored(true); }
-        if (files.length) { setItems(files.slice(0, MAX_IMAGES).map(newItem)); setDraftRestored(true); }
+        setItems((copyId ? [] : data.images || []).map((path) => ({ id: crypto.randomUUID(), path, status: "done" as const })));
       }
+      const d = loadDraftFields(draftScope);
+      const images = await loadDraftImages(draftScope);
+      if (cancelled) return;
+      if (d && !isDraftEmpty(d.f)) { form.reset(d.f as SubmissionFormData); setDraftRestored(true); }
+      if (images.length) {
+        setItems(images.slice(0, MAX_IMAGES).map((i) => i.file
+          ? { ...newItem(i.file), path: i.path, status: i.path ? "done" as const : "idle" as const }
+          : { id: crypto.randomUUID(), path: i.path, status: "done" as const }));
+        setDraftRestored(true);
+      }
+      setReadyScope(draftScope);
       setDraftReady(true);
     })();
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.id, editId]);
+  }, [draftScope, seller?.id]);
 
-  // Autosave draft fields (debounced) — new listings only
+  // Flush the latest fields on navigation/page exit, not just after the debounce.
   useEffect(() => {
-    if (!user || editId || !draftReady) return;
-    let t: ReturnType<typeof setTimeout>;
-    const sub = form.watch((v) => {
-      clearTimeout(t);
-      t = setTimeout(() => saveDraftFields(user.id, v as DraftFields), 500);
-    });
-    return () => { clearTimeout(t); sub.unsubscribe(); };
-  }, [user, editId, draftReady, form]);
+    if (!user || !draftReady || readyScope !== draftScope) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const persist = () => {
+      if (submitted.current) return;
+      setDraftSaveFailed(!saveDraftFields(draftScope, form.getValues() as DraftFields));
+    };
+    const sub = form.watch(() => { clearTimeout(timer); timer = setTimeout(persist, 500); });
+    window.addEventListener("pagehide", persist);
+    return () => { clearTimeout(timer); persist(); sub.unsubscribe(); window.removeEventListener("pagehide", persist); };
+  }, [draftScope, draftReady, readyScope, form, user]);
 
-  // Autosave draft images
-  const filesSig = items.map((i) => i.id).join(",");
   useEffect(() => {
-    if (!user || editId || !draftReady) return;
-    saveDraftImages(user.id, items.filter((i) => i.file).map((i) => i.file as File));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filesSig, draftReady]);
+    if (!user || !draftReady || readyScope !== draftScope || submitted.current) return;
+    void saveDraftImages(draftScope, items.map(({ file, path }) => ({ file, path })));
+  }, [items, draftScope, draftReady, readyScope, user]);
 
   const discardDraft = () => {
     if (!user) return;
-    clearDraftFields(user.id); clearDraftImages(user.id);
+    clearDraftFields(draftScope); void clearDraftImages(draftScope);
     form.reset({ title: "", description: "", price_ils: 0, category_id: "", region: "", condition: "", brand: "", model: "" });
     setItems([]); setDraftRestored(false);
   };
@@ -305,7 +308,7 @@ const SellerSubmissionPage: React.FC = () => {
   const idGate = useIdVerificationGate();
 
   const onSubmit = async (data: SubmissionFormData) => {
-    if (!user || !seller) return;
+    if (!user || !seller || submitLock.current || !draftReady || readyScope !== draftScope || items.some((i) => i.status === "uploading")) return;
 
     if (idGate.requiresVerification(data.price_ils)) {
       toast({
@@ -324,6 +327,7 @@ const SellerSubmissionPage: React.FC = () => {
       return;
     }
 
+    submitLock.current = true;
     setIsSubmitting(true);
 
     try {
@@ -337,7 +341,6 @@ const SellerSubmissionPage: React.FC = () => {
       }
       if (results.some((r) => !r.path)) {
         toast({ title: "في صور ما انرفعت", description: "اضغط إعادة المحاولة على الصورة أو أرسل مرة ثانية", variant: "destructive" });
-        setIsSubmitting(false);
         return;
       }
       const imageUrls = results.map((r) => r.path as string);
@@ -354,8 +357,8 @@ const SellerSubmissionPage: React.FC = () => {
         images: imageUrls,
       };
       const { error } = editId
-        ? await supabase.from("submissions").update(payload).eq("id", editId).eq("status", "pending")
-        : await supabase.from("submissions").insert({ ...payload, seller_id: seller.id });
+        ? await supabase.from("submissions").update(payload).eq("id", editId).eq("seller_id", seller.id).eq("status", "pending").select("id").single()
+        : await supabase.from("submissions").insert({ ...payload, seller_id: seller.id, target_listing_id: listingId || null });
 
       if (error) {
         console.error("Submission error:", error);
@@ -365,7 +368,8 @@ const SellerSubmissionPage: React.FC = () => {
           variant: "destructive",
         });
       } else {
-        if (!editId) { clearDraftFields(user.id); clearDraftImages(user.id); }
+        submitted.current = true;
+        clearDraftFields(draftScope); await clearDraftImages(draftScope);
         toast({
           title: editId ? "تم حفظ التعديلات" : "تم إرسال طلبك بنجاح!",
           description: "سيتم مراجعته ونشره قريباً",
@@ -378,9 +382,10 @@ const SellerSubmissionPage: React.FC = () => {
         title: "حدث خطأ",
         variant: "destructive",
       });
+    } finally {
+      submitLock.current = false;
+      setIsSubmitting(false);
     }
-
-    setIsSubmitting(false);
   };
 
   if (needsSellerProfile) {
@@ -449,21 +454,22 @@ const SellerSubmissionPage: React.FC = () => {
   return (
     <Layout>
       <div className="container mx-auto px-4 py-8 max-w-2xl">
-        <h1 className="text-2xl font-bold mb-2">{editId ? "تعديل طلب النشر" : "أضف منتج جديد"}</h1>
+        <h1 className="text-2xl font-bold mb-2">{editId || listingId ? "تعديل طلب النشر" : "أضف منتج جديد"}</h1>
         <p className="text-muted-foreground mb-4">
           سيتم مراجعة منتجك قبل النشر
         </p>
-        {!editId && (
+        {(
           <div className="flex items-center justify-between gap-2 mb-6 text-xs text-muted-foreground">
-            <span className="flex items-center gap-1"><Save className="h-3.5 w-3.5" /> المسودة بتنحفظ تلقائياً على هاد الجهاز</span>
-            {draftRestored && (
+            <span className="flex items-center gap-1"><Save className="h-3.5 w-3.5" /> {draftSaveFailed ? "تعذّر حفظ المسودة على هاد الجهاز" : "المسودة بتنحفظ تلقائياً على هاد الجهاز"}</span>
+            {draftRestored && !editId && !listingId && (
               <Button type="button" variant="ghost" size="sm" onClick={discardDraft}>مسح المسودة</Button>
             )}
           </div>
         )}
 
         <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
+          <form onSubmit={form.handleSubmit(onSubmit)}>
+            <fieldset disabled={isSubmitting || !draftReady || readyScope !== draftScope} className="space-y-6 min-w-0">
             {/* Images */}
             <div>
               <label className="text-sm font-medium mb-2 block">
@@ -483,23 +489,23 @@ const SellerSubmissionPage: React.FC = () => {
                       <div className="absolute inset-0 flex items-center justify-center bg-background/60"><Loader2 className="h-6 w-6 animate-spin text-primary" /></div>
                     )}
                     {it.status === "failed" && (
-                      <button type="button" onClick={() => uploadOne(it)} aria-label="إعادة رفع الصورة"
+                      <Button type="button" variant="ghost" size="icon" onClick={() => uploadOne(it)} aria-label="إعادة رفع الصورة"
                         className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-destructive/80 text-destructive-foreground text-xs font-semibold">
                         <RotateCcw className="h-5 w-5" /> إعادة المحاولة
-                      </button>
+                      </Button>
                     )}
                     {it.status === "done" && it.file && (
                       <CheckCircle2 className="absolute bottom-1 right-1 h-4 w-4 text-success" aria-label="تم الرفع" />
                     )}
-                    <button type="button" onClick={() => removeImage(index)} aria-label="حذف الصورة"
+                    <Button type="button" variant="ghost" size="icon" onClick={() => removeImage(index)} aria-label="حذف الصورة"
                       className="absolute top-1 left-1 h-7 w-7 flex items-center justify-center bg-destructive text-destructive-foreground rounded-full">
                       <X className="h-3.5 w-3.5" />
-                    </button>
+                    </Button>
                     <div className="absolute bottom-1 left-1 flex gap-1">
-                      <button type="button" disabled={index === 0} onClick={() => moveImage(index, index - 1)} aria-label="تقديم الصورة"
-                        className="h-7 w-7 flex items-center justify-center rounded-full bg-background/90 disabled:opacity-40"><ChevronRight className="h-4 w-4" /></button>
-                      <button type="button" disabled={index === items.length - 1} onClick={() => moveImage(index, index + 1)} aria-label="تأخير الصورة"
-                        className="h-7 w-7 flex items-center justify-center rounded-full bg-background/90 disabled:opacity-40"><ChevronLeft className="h-4 w-4" /></button>
+                      <Button type="button" variant="ghost" size="icon" disabled={index === 0} onClick={() => moveImage(index, index - 1)} aria-label="تقديم الصورة"
+                        className="h-7 w-7 flex items-center justify-center rounded-full bg-background/90 disabled:opacity-40"><ChevronRight className="h-4 w-4" /></Button>
+                      <Button type="button" variant="ghost" size="icon" disabled={index === items.length - 1} onClick={() => moveImage(index, index + 1)} aria-label="تأخير الصورة"
+                        className="h-7 w-7 flex items-center justify-center rounded-full bg-background/90 disabled:opacity-40"><ChevronLeft className="h-4 w-4" /></Button>
                     </div>
                   </div>
                 ))}
@@ -542,7 +548,7 @@ const SellerSubmissionPage: React.FC = () => {
                 render={({ field }) => (
                   <FormItem>
                     <FormLabel>القسم *</FormLabel>
-                    <Select onValueChange={field.onChange} value={field.value}>
+                    <Select onValueChange={(value) => { if (value) field.onChange(value); }} value={field.value}>
                       <FormControl>
                         <SelectTrigger>
                           <SelectValue placeholder="اختر القسم" />
@@ -567,7 +573,7 @@ const SellerSubmissionPage: React.FC = () => {
                 render={({ field }) => (
                   <FormItem>
                     <FormLabel>المنطقة *</FormLabel>
-                    <Select onValueChange={field.onChange} value={field.value}>
+                    <Select onValueChange={(value) => { if (value) field.onChange(value); }} value={field.value}>
                       <FormControl>
                         <SelectTrigger>
                           <SelectValue placeholder="اختر المنطقة" />
@@ -639,7 +645,7 @@ const SellerSubmissionPage: React.FC = () => {
                 render={({ field }) => (
                   <FormItem>
                     <FormLabel>الحالة *</FormLabel>
-                    <Select onValueChange={field.onChange} value={field.value}>
+                    <Select onValueChange={(value) => { if (value) field.onChange(value); }} value={field.value}>
                       <FormControl>
                         <SelectTrigger>
                           <SelectValue placeholder="اختر الحالة" />
@@ -797,14 +803,15 @@ const SellerSubmissionPage: React.FC = () => {
               </Dialog>
               <Button
                 type="submit"
-                disabled={isSubmitting}
+                disabled={isSubmitting || !draftReady || readyScope !== draftScope || items.some((i) => i.status === "uploading")}
                 className="flex-1 btn-brand"
                 size="lg"
               >
                 {isSubmitting && <Loader2 className="h-4 w-4 ml-2 animate-spin" />}
-                {editId ? "حفظ التعديلات" : "إرسال للمراجعة"}
+                {editId || listingId ? "إرسال التعديلات للمراجعة" : "إرسال للمراجعة"}
               </Button>
             </div>
+            </fieldset>
           </form>
         </Form>
       </div>

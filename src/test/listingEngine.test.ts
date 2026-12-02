@@ -1,3 +1,6 @@
+import "fake-indexeddb/auto";
+import { submissionSchema } from "@/lib/listingValidation";
+import { saveDraftImages, loadDraftImages, clearDraftImages } from "@/lib/listingDraft";
 import { describe, it, expect } from "vitest";
 import { listingQualityTips, pricePosition } from "@/lib/listingQuality";
 import { saveDraftFields, loadDraftFields, clearDraftFields, moveItem, draftKey } from "@/lib/listingDraft";
@@ -48,5 +51,42 @@ describe("states", () => {
     expect(canSellerEditSubmission("pending")).toBe(true);
     expect(canSellerEditSubmission("rejected")).toBe(false);
     expect(Object.entries(LISTING_STATUS).filter(([, v]) => v.publiclyVisible).map(([k]) => k)).toEqual(["available"]);
+  });
+});
+
+
+describe("draft image recovery", () => {
+  it("recovers ordered uploaded paths without repeating uploads", async () => {
+    await saveDraftImages("ordered", [{ path: "ordered/cover.webp" }, { path: "ordered/detail.webp" }]);
+    expect((await loadDraftImages("ordered")).map((i) => i.path)).toEqual(["ordered/cover.webp", "ordered/detail.webp"]);
+    expect(await loadDraftImages("other-account")).toEqual([]);
+  });
+  it("clearing waits for in-flight saves and cannot resurrect a submitted draft", async () => {
+    const saving = saveDraftImages("submitted", [{ path: "submitted/cover.webp" }]);
+    const clearing = clearDraftImages("submitted");
+    await Promise.all([saving, clearing]);
+    expect(await loadDraftImages("submitted")).toEqual([]);
+  });
+  it("keeps an edit draft separate from a new listing", () => {
+    saveDraftFields("owner:edit:one", { ...f, title: "Edited product" });
+    saveDraftFields("owner", { ...f, title: "New product" });
+    expect(loadDraftFields("owner:edit:one")?.f.title).toBe("Edited product");
+    expect(loadDraftFields("owner")?.f.title).toBe("New product");
+  });
+  it("rejects malformed but parseable fields", () => {
+    localStorage.setItem(draftKey("malformed"), JSON.stringify({ v: 1, f: { ...f, title: 12 } }));
+    expect(loadDraftFields("malformed")).toBeNull();
+  });
+});
+
+describe("submission validation", () => {
+  const valid = { ...f, title: "Apple iPhone", category_id: "00000000-0000-4000-8000-000000000001", condition: "good" };
+  it("rejects whitespace-only title and invalid condition", () => {
+    expect(submissionSchema.safeParse({ ...valid, title: "     " }).success).toBe(false);
+    expect(submissionSchema.safeParse({ ...valid, condition: "unknown" }).success).toBe(false);
+  });
+  it("rejects invalid or non-finite prices", () => {
+    for (const price_ils of [0, -1, NaN, Infinity, 1000001]) expect(submissionSchema.safeParse({ ...valid, price_ils }).success).toBe(false);
+    expect(submissionSchema.safeParse(valid).success).toBe(true);
   });
 });

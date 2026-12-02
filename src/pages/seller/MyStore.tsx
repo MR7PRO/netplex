@@ -90,7 +90,7 @@ const MyStorePage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [listings, setListings] = useState<Listing[]>([]);
   const [offers, setOffers] = useState<Offer[]>([]);
-  const [categories, setCategories] = useState<Category[]>([]);
+
   const [sellerInfo, setSellerInfo] = useState<SellerInfo | null>(null);
   const [stats, setStats] = useState({ totalListings: 0, totalViews: 0, totalSaves: 0, pendingOffers: 0 });
 
@@ -98,15 +98,6 @@ const MyStorePage: React.FC = () => {
   const [editingStore, setEditingStore] = useState(false);
   const [storeForm, setStoreForm] = useState({ shop_name: "", region: "", whatsapp: "", bio: "" });
   const [savingStore, setSavingStore] = useState(false);
-
-  // Add listing dialog
-  const [addingListing, setAddingListing] = useState(false);
-  const [listingForm, setListingForm] = useState({
-    title: "", description: "", price_ils: 0, category_id: "", region: "", condition: "good" as string, brand: "", model: "",
-  });
-  const [listingImages, setListingImages] = useState<File[]>([]);
-  const [listingPreviews, setListingPreviews] = useState<string[]>([]);
-  const [submittingListing, setSubmittingListing] = useState(false);
 
   // Edit listing dialog
   const [editListing, setEditListing] = useState<Listing | null>(null);
@@ -126,16 +117,14 @@ const MyStorePage: React.FC = () => {
       if (!seller) return;
       setLoading(true);
 
-      const [listingsRes, catsRes, sellerRes, waRes] = await Promise.all([
+      const [listingsRes, sellerRes, waRes] = await Promise.all([
         supabase.from("listings").select("*").eq("seller_id", seller.id).order("published_at", { ascending: false }),
-        supabase.from("categories").select("id, name_ar").order("sort_order"),
         supabase.from("sellers").select("id, shop_name, region, bio, type").eq("id", seller.id).maybeSingle(),
         supabase.rpc("get_seller_whatsapp", { p_seller_id: seller.id }),
       ]);
 
       const listingsData = (listingsRes.data || []) as Listing[];
       setListings(listingsData);
-      setCategories(catsRes.data || []);
       if (sellerRes.data) {
         setSellerInfo({ ...sellerRes.data, whatsapp: (waRes.data as string | null) ?? null } as SellerInfo);
         setStoreForm({
@@ -187,61 +176,10 @@ const MyStorePage: React.FC = () => {
     }
   };
 
-  const handleAddListing = async () => {
-    if (!seller || !user) return;
-    if (!listingForm.title || !listingForm.price_ils || !listingForm.region) {
-      toast({ title: "يرجى إكمال الحقول المطلوبة", variant: "destructive" });
-      return;
-    }
-    setSubmittingListing(true);
-
-    // Upload images
-    const imageUrls: string[] = [];
-    for (const file of listingImages) {
-      const ext = file.name.split(".").pop();
-      const name = `${user.id}/${Date.now()}-${Math.random().toString(36).substring(7)}.${ext}`;
-      const { error } = await supabase.storage.from("listings").upload(name, file);
-      if (!error) imageUrls.push(name);
-    }
-
-    const { error } = await supabase.from("listings").insert({
-      seller_id: seller.id,
-      title: listingForm.title,
-      description: listingForm.description || null,
-      price_ils: listingForm.price_ils,
-      category_id: listingForm.category_id || null,
-      region: listingForm.region,
-      condition: listingForm.condition as ItemCondition,
-      brand: listingForm.brand || null,
-      model: listingForm.model || null,
-      images: imageUrls,
-      status: "available",
-      published_at: new Date().toISOString(),
-    });
-
-    setSubmittingListing(false);
-    if (error) {
-      toast({ title: "حدث خطأ أثناء إضافة المنتج", description: error.message, variant: "destructive" });
-    } else {
-      toast({ title: "تم إضافة المنتج بنجاح!" });
-      setAddingListing(false);
-      setListingForm({ title: "", description: "", price_ils: 0, category_id: "", region: storeForm.region, condition: "good", brand: "", model: "" });
-      setListingImages([]);
-      setListingPreviews([]);
-      // Reload listings
-      const { data } = await supabase.from("listings").select("*").eq("seller_id", seller.id).order("published_at", { ascending: false });
-      if (data) setListings(data as Listing[]);
-    }
-  };
-
   const handleEditSave = async () => {
     if (!editListing) return;
     setSavingEdit(true);
     const { error } = await supabase.from("listings").update({
-      title: editForm.title,
-      description: editForm.description || null,
-      price_ils: editForm.price_ils,
-      condition: editForm.condition as ItemCondition,
       status: editForm.status as ListingStatus,
       discount_percent: editForm.discount_percent || null,
       discount_end_at: editForm.discount_end_at || null,
@@ -256,10 +194,6 @@ const MyStorePage: React.FC = () => {
       toast({ title: "تم تحديث المنتج" });
       setListings(prev => prev.map(l => l.id === editListing.id ? {
         ...l,
-        title: editForm.title,
-        description: editForm.description,
-        price_ils: editForm.price_ils,
-        condition: editForm.condition as ItemCondition,
         status: editForm.status as ListingStatus,
         discount_percent: editForm.discount_percent,
         discount_end_at: editForm.discount_end_at || null,
@@ -272,12 +206,12 @@ const MyStorePage: React.FC = () => {
   };
 
   const handleDeleteListing = async (id: string) => {
-    const { error } = await supabase.from("listings").delete().eq("id", id);
+    const { error } = await supabase.from("listings").update({ status: "expired" }).eq("id", id);
     if (error) {
       toast({ title: "حدث خطأ", variant: "destructive" });
     } else {
-      toast({ title: "تم حذف المنتج" });
-      setListings(prev => prev.filter(l => l.id !== id));
+      toast({ title: "تمت أرشفة المنتج" });
+      setListings(prev => prev.map(l => l.id === id ? { ...l, status: "expired" } : l));
     }
   };
 
@@ -289,22 +223,12 @@ const MyStorePage: React.FC = () => {
     }
   };
 
-  const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files || []).slice(0, 6 - listingImages.length);
-    setListingImages(prev => [...prev, ...files]);
-    files.forEach(f => {
-      const r = new FileReader();
-      r.onload = ev => setListingPreviews(prev => [...prev, ev.target?.result as string]);
-      r.readAsDataURL(f);
-    });
-  };
-
   const getStatusBadge = (status: ListingStatus) => {
     const map: Record<string, { class: string; label: string }> = {
       available: { class: "bg-success text-success-foreground", label: "متاح" },
       reserved: { class: "border-warning text-warning", label: "محجوز" },
       sold: { class: "bg-muted text-muted-foreground", label: "مباع" },
-      expired: { class: "bg-muted text-muted-foreground", label: "منتهي" },
+      expired: { class: "bg-muted text-muted-foreground", label: "مؤرشف" },
     };
     const s = map[status] || { class: "", label: status };
     return <Badge variant={status === "reserved" ? "outline" : "secondary"} className={s.class}>{s.label}</Badge>;
@@ -316,7 +240,7 @@ const MyStorePage: React.FC = () => {
     <Layout>
       <div className="container mx-auto px-4 py-6" dir="rtl">
         {/* Header */}
-        <div className="flex items-center justify-between mb-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
           <div className="flex items-center gap-3">
             <Store className="h-7 w-7 text-primary" />
             <div>
@@ -329,7 +253,8 @@ const MyStorePage: React.FC = () => {
               <Edit className="h-4 w-4 ml-1" />
               تعديل المتجر
             </Button>
-            <Button className="btn-brand" size="sm" onClick={() => setAddingListing(true)}>
+            <Button variant="outline" size="sm" onClick={() => navigate("/seller/dashboard")}><Clock className="h-4 w-4 ml-1" /> طلباتي</Button>
+            <Button className="btn-brand" size="sm" onClick={() => navigate("/sell/new")}>
               <Plus className="h-4 w-4 ml-1" />
               إضافة منتج
             </Button>
@@ -347,7 +272,7 @@ const MyStorePage: React.FC = () => {
         {/* Stats Charts */}
         {!loading && listings.length > 0 && seller && (
           <>
-            <AdvancedDashboardCharts sellerId={seller.id} listings={listings as any} />
+            <AdvancedDashboardCharts sellerId={seller.id} listings={listings} />
             <SellerStatsCharts listings={listings} />
           </>
         )}
@@ -366,12 +291,12 @@ const MyStorePage: React.FC = () => {
                 <div className="text-center py-12">
                   <Package className="h-12 w-12 text-muted-foreground mx-auto mb-4" />
                   <h3 className="text-lg font-medium mb-2">لا توجد منتجات</h3>
-                  <Button onClick={() => setAddingListing(true)} className="btn-brand"><Plus className="h-4 w-4 ml-2" />أضف أول منتج</Button>
+                  <Button onClick={() => navigate("/sell/new")} className="btn-brand"><Plus className="h-4 w-4 ml-2" />أضف أول منتج</Button>
                 </div>
               ) : (
                 <div className="space-y-3">
                   {listings.map(listing => (
-                    <div key={listing.id} className="flex items-center gap-4 p-4 rounded-lg border bg-card hover:border-primary/50 transition-colors">
+                    <div key={listing.id} className="flex flex-wrap items-center gap-3 p-4 rounded-lg border bg-card hover:border-primary/50 transition-colors">
                       {listing.images?.[0] && <SignedImage src={listing.images[0]} alt="" className="w-16 h-16 rounded-lg object-cover" />}
                       <Link to={`/listing/${listing.id}`} className="flex-1 min-w-0">
                         <h3 className="font-medium line-clamp-1">{listing.title}</h3>
@@ -383,22 +308,11 @@ const MyStorePage: React.FC = () => {
                       </Link>
                       {getStatusBadge(listing.status)}
                       <div className="flex gap-1">
-                        <Button variant="ghost" size="icon" onClick={() => { setEditListing(listing); setEditForm({ title: listing.title, description: listing.description || "", price_ils: listing.price_ils, condition: listing.condition || "good", status: listing.status, discount_percent: listing.discount_percent, discount_end_at: listing.discount_end_at || "", stock_quantity: listing.stock_quantity, auto_accept_price: (listing as any).auto_accept_price ?? null, auto_reject_price: (listing as any).auto_reject_price ?? null }); }}>
+                        <Button variant="ghost" size="icon" onClick={() => { setEditListing(listing); setEditForm({ title: listing.title, description: listing.description || "", price_ils: listing.price_ils, condition: listing.condition || "good", status: listing.status, discount_percent: listing.discount_percent, discount_end_at: listing.discount_end_at || "", stock_quantity: listing.stock_quantity, auto_accept_price: listing.auto_accept_price ?? null, auto_reject_price: listing.auto_reject_price ?? null }); }}>
                           <Edit className="h-4 w-4" />
                         </Button>
                         <Button variant="ghost" size="icon" title="نسخ المنتج" onClick={() => {
-                          setListingForm({
-                            title: listing.title,
-                            description: listing.description || "",
-                            price_ils: listing.price_ils,
-                            category_id: listing.category_id || "",
-                            region: listing.region,
-                            condition: listing.condition || "good",
-                            brand: listing.brand || "",
-                            model: listing.model || "",
-                          });
-                          setAddingListing(true);
-                          toast({ title: "تم نسخ بيانات المنتج — عدّل واحفظ" });
+                          navigate(`/sell/new?copy=${listing.id}`);
                         }}>
                           <Copy className="h-4 w-4" />
                         </Button>
@@ -410,12 +324,12 @@ const MyStorePage: React.FC = () => {
                           </AlertDialogTrigger>
                           <AlertDialogContent>
                             <AlertDialogHeader>
-                              <AlertDialogTitle>حذف المنتج؟</AlertDialogTitle>
-                              <AlertDialogDescription>لا يمكن التراجع عن هذا الإجراء.</AlertDialogDescription>
+                              <AlertDialogTitle>أرشفة المنتج؟</AlertDialogTitle>
+                              <AlertDialogDescription>سيتم إخفاء المنتج من البحث والتوصيات بدون حذف سجله.</AlertDialogDescription>
                             </AlertDialogHeader>
                             <AlertDialogFooter>
                               <AlertDialogCancel>إلغاء</AlertDialogCancel>
-                              <AlertDialogAction onClick={() => handleDeleteListing(listing.id)} className="bg-destructive text-destructive-foreground">حذف</AlertDialogAction>
+                              <AlertDialogAction onClick={() => handleDeleteListing(listing.id)} className="bg-destructive text-destructive-foreground">أرشفة</AlertDialogAction>
                             </AlertDialogFooter>
                           </AlertDialogContent>
                         </AlertDialog>
@@ -497,119 +411,23 @@ const MyStorePage: React.FC = () => {
           </DialogContent>
         </Dialog>
 
-        {/* Add Listing Dialog */}
-        <Dialog open={addingListing} onOpenChange={setAddingListing}>
-          <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto" dir="rtl">
-            <DialogHeader><DialogTitle>إضافة منتج جديد</DialogTitle></DialogHeader>
-            <div className="space-y-4">
-              <div>
-                <label className="text-sm font-medium mb-1 block">العنوان *</label>
-                <Input value={listingForm.title} onChange={e => setListingForm(p => ({ ...p, title: e.target.value }))} placeholder="مثال: آيفون 14 برو" />
-              </div>
-              <div>
-                <label className="text-sm font-medium mb-1 block">الوصف</label>
-                <Textarea value={listingForm.description} onChange={e => setListingForm(p => ({ ...p, description: e.target.value }))} rows={3} />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="text-sm font-medium mb-1 block">السعر (₪) *</label>
-                  <Input type="number" value={listingForm.price_ils || ""} onChange={e => setListingForm(p => ({ ...p, price_ils: Number(e.target.value) }))} />
-                </div>
-                <div>
-                  <label className="text-sm font-medium mb-1 block">الحالة</label>
-                  <Select value={listingForm.condition} onValueChange={v => setListingForm(p => ({ ...p, condition: v }))}>
-                    <SelectTrigger><SelectValue /></SelectTrigger>
-                    <SelectContent>{CONDITION_OPTIONS.map(c => <SelectItem key={c.value} value={c.value}>{c.label_ar}</SelectItem>)}</SelectContent>
-                  </Select>
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="text-sm font-medium mb-1 block">القسم</label>
-                  <Select value={listingForm.category_id} onValueChange={v => setListingForm(p => ({ ...p, category_id: v }))}>
-                    <SelectTrigger><SelectValue placeholder="اختر" /></SelectTrigger>
-                    <SelectContent>{categories.map(c => <SelectItem key={c.id} value={c.id}>{c.name_ar}</SelectItem>)}</SelectContent>
-                  </Select>
-                </div>
-                <div>
-                  <label className="text-sm font-medium mb-1 block">المنطقة *</label>
-                  <Select value={listingForm.region || storeForm.region} onValueChange={v => setListingForm(p => ({ ...p, region: v }))}>
-                    <SelectTrigger><SelectValue /></SelectTrigger>
-                    <SelectContent>{REGIONS.map(r => <SelectItem key={r.value} value={r.value}>{r.label_ar}</SelectItem>)}</SelectContent>
-                  </Select>
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="text-sm font-medium mb-1 block">الماركة</label>
-                  <Input value={listingForm.brand} onChange={e => setListingForm(p => ({ ...p, brand: e.target.value }))} />
-                </div>
-                <div>
-                  <label className="text-sm font-medium mb-1 block">الموديل</label>
-                  <Input value={listingForm.model} onChange={e => setListingForm(p => ({ ...p, model: e.target.value }))} />
-                </div>
-              </div>
-              <div>
-                <label className="text-sm font-medium mb-1 block">الصور</label>
-                <div className="flex gap-2 flex-wrap">
-                  {listingPreviews.map((p, i) => (
-                    <div key={i} className="w-16 h-16 rounded border overflow-hidden relative">
-                      <img src={p} alt="" className="w-full h-full object-cover" />
-                      <button type="button" onClick={() => { setListingImages(prev => prev.filter((_, idx) => idx !== i)); setListingPreviews(prev => prev.filter((_, idx) => idx !== i)); }} className="absolute top-0 left-0 p-0.5 bg-destructive text-destructive-foreground rounded-full"><XCircle className="h-3 w-3" /></button>
-                    </div>
-                  ))}
-                  {listingImages.length < 6 && (
-                    <label className="w-16 h-16 rounded border-2 border-dashed flex items-center justify-center cursor-pointer hover:border-primary">
-                      <Plus className="h-5 w-5 text-muted-foreground" />
-                      <input type="file" accept="image/*" multiple onChange={handleImageChange} className="hidden" />
-                    </label>
-                  )}
-                </div>
-              </div>
-            </div>
-            <DialogFooter>
-              <Button variant="outline" onClick={() => setAddingListing(false)}>إلغاء</Button>
-              <Button className="btn-brand" onClick={handleAddListing} disabled={submittingListing}>
-                {submittingListing && <Loader2 className="h-4 w-4 ml-1 animate-spin" />}نشر المنتج
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-
         {/* Edit Listing Dialog */}
         <Dialog open={!!editListing} onOpenChange={o => !o && setEditListing(null)}>
           <DialogContent className="max-w-md" dir="rtl">
             <DialogHeader><DialogTitle>تعديل المنتج</DialogTitle></DialogHeader>
             <div className="space-y-4">
-              <div>
-                <label className="text-sm font-medium mb-1 block">العنوان</label>
-                <Input value={editForm.title} onChange={e => setEditForm(p => ({ ...p, title: e.target.value }))} />
-              </div>
-              <div>
-                <label className="text-sm font-medium mb-1 block">الوصف</label>
-                <Textarea value={editForm.description} onChange={e => setEditForm(p => ({ ...p, description: e.target.value }))} rows={3} />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="text-sm font-medium mb-1 block">السعر (₪)</label>
-                  <Input type="number" value={editForm.price_ils || ""} onChange={e => setEditForm(p => ({ ...p, price_ils: Number(e.target.value) }))} />
-                </div>
-                <div>
-                  <label className="text-sm font-medium mb-1 block">الحالة</label>
-                  <Select value={editForm.condition} onValueChange={v => setEditForm(p => ({ ...p, condition: v }))}>
-                    <SelectTrigger><SelectValue /></SelectTrigger>
-                    <SelectContent>{CONDITION_OPTIONS.map(c => <SelectItem key={c.value} value={c.value}>{c.label_ar}</SelectItem>)}</SelectContent>
-                  </Select>
-                </div>
-              </div>
+              <Button variant="outline" className="w-full" onClick={() => editListing && navigate(`/sell/new?listing=${editListing.id}`)}>
+                <Edit className="h-4 w-4 ml-2" /> تعديل بيانات وصور المنتج للمراجعة
+              </Button>
               <div>
                 <label className="text-sm font-medium mb-1 block">حالة الإعلان</label>
                 <Select value={editForm.status} onValueChange={v => setEditForm(p => ({ ...p, status: v }))}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="available">متاح</SelectItem>
+                    {editListing && !["sold", "expired"].includes(editListing.status) && <SelectItem value="available">متاح</SelectItem>}
                     <SelectItem value="reserved">محجوز</SelectItem>
                     <SelectItem value="sold">مباع</SelectItem>
+                    <SelectItem value="expired">مؤرشف</SelectItem>
                   </SelectContent>
                 </Select>
               </div>

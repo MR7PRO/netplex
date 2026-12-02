@@ -2,7 +2,7 @@ import React, { useState, useEffect } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { 
   Package, Plus, Eye, Clock, CheckCircle, XCircle, 
-  TrendingUp, MessageSquare, Star
+  TrendingUp, MessageSquare, Star, Edit
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -180,6 +180,8 @@ const SellerDashboard: React.FC = () => {
         return <Badge className="border-warning text-warning" variant="outline">محجوز</Badge>;
       case "sold":
         return <Badge variant="secondary">مباع</Badge>;
+      case "expired":
+        return <Badge variant="secondary">مؤرشف</Badge>;
       default:
         return <Badge variant="secondary">{status}</Badge>;
     }
@@ -192,7 +194,7 @@ const SellerDashboard: React.FC = () => {
   return (
     <Layout>
       <div className="container mx-auto px-4 py-6">
-        <div className="flex items-center justify-between mb-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
           <h1 className="text-2xl font-bold">لوحة البائع</h1>
           <Button onClick={() => navigate("/sell/new")} className="btn-brand">
             <Plus className="h-4 w-4 ml-2" />
@@ -251,7 +253,7 @@ const SellerDashboard: React.FC = () => {
         {/* Stats Charts */}
         {!loading && listings.length > 0 && seller && (
           <>
-            <AdvancedDashboardCharts sellerId={seller.id} listings={listings as any} />
+            <AdvancedDashboardCharts sellerId={seller.id} listings={listings} />
             <SellerStatsCharts listings={listings} />
           </>
         )}
@@ -374,6 +376,7 @@ const SellerDashboard: React.FC = () => {
                         )}
                       </div>
                       {getSubmissionStatusBadge(submission.status)}
+                      {submission.status === "pending" && <Button variant="outline" size="sm" onClick={() => navigate(`/sell/new?edit=${submission.id}`)}><Edit className="h-4 w-4" /> تعديل</Button>}
                     </div>
                   ))}
                 </div>

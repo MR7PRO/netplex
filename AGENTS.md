@@ -12,3 +12,7 @@
 - The inquiry cart is stored per account (`cartStorageKey(userId)`); the guest cart is wiped on sign-out/account switch. — Why: no cart leakage between people sharing a device.
 - Identity requests are revision-gated and private routes stay loading during session changes; cart values are hidden until their account key is loaded. — Why: delayed responses and pre-effect renders must not expose an earlier account.
 - AI endpoint authentication uses the shared fail-closed bearer verifier with Auth getUser. — Why: pinned edge SDK versions may not implement getClaims; verification errors must never bypass or crash access checks.
+
+- Listing content creation and editing use the shared submission form; only the atomic approve_submission RPC publishes reviewed content. — Why: avoids duplicate upload pipelines and moderation bypasses.
+- Listing drafts are account- and edit-target-scoped; field saves flush on page exit and image writes are serialized. — Why: navigation and delayed saves must not lose or resurrect drafts.
+- Seller dashboard is available to signed-in submitters, while store operations remain trader/admin-only. — Why: ordinary sellers must recover and manage their own pending submissions.

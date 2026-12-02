@@ -86,7 +86,7 @@ const App = () => (
                     <Route path="/about" element={<About />} />
                     <Route path="/listing/:id" element={<ListingDetails />} />
                     <Route path="/sell/new" element={<ProtectedRoute><SellerSubmission /></ProtectedRoute>} />
-                    <Route path="/seller/dashboard" element={<ProtectedRoute allowedRoles={["admin", "sub_admin"]}><SellerDashboard /></ProtectedRoute>} />
+                    <Route path="/seller/dashboard" element={<ProtectedRoute><SellerDashboard /></ProtectedRoute>} />
                     <Route path="/seller/my-store" element={<ProtectedRoute allowedRoles={["admin", "sub_admin"]}><MyStore /></ProtectedRoute>} />
                     <Route path="/seller/:id" element={<SellerPage />} />
                     <Route path="/admin" element={<ProtectedRoute allowedRoles={["admin"]}><AdminOverview /></ProtectedRoute>} />

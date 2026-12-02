@@ -56,7 +56,7 @@ const Header: React.FC = () => {
     <header className="sticky top-0 z-50 glass border-b">
       <div className="container mx-auto px-4">
         {/* Top bar */}
-        <div className="flex items-center justify-between h-16 gap-4">
+        <div className="flex items-center justify-between min-h-16 gap-2 sm:gap-4">
           {/* Logo */}
           <Link to="/" className="flex items-center gap-3 shrink-0 group">
             <div className="relative">
@@ -84,7 +84,7 @@ const Header: React.FC = () => {
           </div>
 
           {/* Actions */}
-          <div className="flex items-center gap-1 sm:gap-2">
+          <div className="flex flex-wrap justify-end items-center gap-1 sm:gap-2 min-w-0 py-2">
             {/* Theme Toggle */}
             <ThemeToggle />
             {/* Install (mobile only, when available) */}
