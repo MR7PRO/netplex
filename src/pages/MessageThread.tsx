@@ -1,208 +1,96 @@
-import React, { useEffect, useRef, useState } from "react";
-import { useNavigate, useParams, Link } from "react-router-dom";
-import Layout from "@/components/layout/Layout";
-import { supabase } from "@/integrations/supabase/client";
-import { useAuth } from "@/contexts/AuthContext";
-import { Button } from "@/components/ui/button";
-import { ArrowRight, Send } from "lucide-react";
-import { cn } from "@/lib/utils";
-import { useToast } from "@/hooks/use-toast";
-import OpenDisputeDialog from "@/components/disputes/OpenDisputeDialog";
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useParams, Link } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
+import Layout from '@/components/layout/Layout';
+import { supabase } from '@/integrations/supabase/client';
+import { useAuth } from '@/contexts/AuthContext';
+import { Button } from '@/components/ui/button';
+import { ArrowRight, Send, RotateCcw, Loader2, ArrowDown } from 'lucide-react';
+import { cn } from '@/lib/utils';
+import { SignedImage } from '@/components/SignedImage';
+import { formatPrice } from '@/lib/constants';
+import { useConversation, useThreadMessages, useMessagingRealtime } from '@/hooks/useMessaging';
+import { canSendMessage, mergeMessages, MESSAGE_MAX_LENGTH, type OutgoingMessage } from '@/lib/messaging';
+import ConversationOffers from '@/components/chat/ConversationOffers';
 
-interface Message {
-  id: string;
-  sender_id: string;
-  body: string;
-  created_at: string;
-  read_at: string | null;
-}
-
-interface Conversation {
-  id: string;
-  buyer_id: string;
-  seller_id: string;
-  listing_id: string | null;
-}
-
-const MessageThread: React.FC = () => {
-  const { id } = useParams<{ id: string }>();
-  const navigate = useNavigate();
-  const { user, loading: authLoading } = useAuth();
-  const { toast } = useToast();
-  const [conv, setConv] = useState<Conversation | null>(null);
-  const [otherName, setOtherName] = useState<string>("محادثة");
-  const [listingTitle, setListingTitle] = useState<string | null>(null);
-  const [messages, setMessages] = useState<Message[]>([]);
-  const [input, setInput] = useState("");
-  const [sending, setSending] = useState(false);
-  const scrollRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!authLoading && !user) navigate("/auth");
-  }, [user, authLoading, navigate]);
-
-  useEffect(() => {
-    if (!id || !user) return;
-    (async () => {
-      const { data: c } = await supabase
-        .from("conversations")
-        .select("id, buyer_id, seller_id, listing_id")
-        .eq("id", id)
-        .maybeSingle();
-      if (!c) return;
-      setConv(c);
-
-      // Load other party info
-      const isBuyer = c.buyer_id === user.id;
-      if (isBuyer) {
-        const { data: s } = await supabase
-          .from("sellers")
-          .select("shop_name, user_id")
-          .eq("id", c.seller_id)
-          .maybeSingle();
-        if (s?.shop_name) setOtherName(s.shop_name);
-        else if (s?.user_id) {
-          const { data: p } = await supabase.from("profiles").select("name").eq("id", s.user_id).maybeSingle();
-          setOtherName(p?.name || "بائع");
-        }
-      } else {
-        const { data: p } = await supabase.from("profiles").select("name").eq("id", c.buyer_id).maybeSingle();
-        setOtherName(p?.name || "مشتري");
+function Thread({id,userId}:{id:string;userId:string}) {
+  const client=useQueryClient();const conversation=useConversation(id,userId);const conv=conversation.data;
+  const query=useThreadMessages(id,userId,!!conv);
+  const [input,setInput]=useState('');const [outgoing,setOutgoing]=useState<OutgoingMessage[]>([]);const [newBelow,setNewBelow]=useState(false);
+  const scrollRef=useRef<HTMLDivElement>(null);const rootRef=useRef<HTMLDivElement>(null);const atBottom=useRef(true);const anchor=useRef<{height:number;top:number}|null>(null);const lastNewest=useRef('');
+  useMessagingRealtime(userId,conv?[id]:[],conv?.listing_id,conv?.buyer_id);
+  const messages=mergeMessages(query.data?.pages??[]);
+  const confirmedIds=new Set(messages.map(m=>m.id));
+  const visible=mergeMessages([messages,outgoing.filter(m=>!confirmedIds.has(m.id))]);
+  const unreadIds=messages.filter(m=>m.sender_id!==userId&&!m.read_at).map(m=>m.id).join(',');
+  useEffect(()=>{
+    if(!unreadIds||document.visibilityState!=='visible')return;
+    let active=true;
+    supabase.from('messages').update({read_at:new Date().toISOString()}).in('id',unreadIds.split(',')).eq('conversation_id',id).neq('sender_id',userId).is('read_at',null).then(({error})=>{
+      if(active&&!error){client.invalidateQueries({queryKey:['thread-messages',userId,id]});client.invalidateQueries({queryKey:['message-inbox',userId]});}
+    });
+    return()=>{active=false;};
+  },[unreadIds,id,userId,client]);
+  useEffect(()=>{
+    const refresh=()=>{if(document.visibilityState==='visible')query.refetch();};
+    document.addEventListener('visibilitychange',refresh);return()=>document.removeEventListener('visibilitychange',refresh);
+  },[query.refetch]);
+  const newest=visible[visible.length-1]?.id??'';
+  useLayoutEffect(()=>{
+    const el=scrollRef.current;if(!el)return;
+    if(anchor.current&&!query.isFetchingNextPage){el.scrollTop=anchor.current.top+el.scrollHeight-anchor.current.height;anchor.current=null;}
+    else if(newest!==lastNewest.current){if(atBottom.current||outgoing.some(m=>m.id===newest)){el.scrollTop=el.scrollHeight;setNewBelow(false);}else setNewBelow(true);}
+    lastNewest.current=newest;
+  },[newest,visible.length,query.isFetchingNextPage,outgoing]);
+  useEffect(()=>{
+    const resize=()=>{const el=rootRef.current;if(!el)return;const height=window.visualViewport?.height??window.innerHeight;el.style.height=`${Math.max(250,height-el.getBoundingClientRect().top-(window.innerWidth<768?72:12))}px`;if(atBottom.current&&scrollRef.current)scrollRef.current.scrollTop=scrollRef.current.scrollHeight;};
+    resize();window.visualViewport?.addEventListener('resize',resize);window.addEventListener('resize',resize);return()=>{window.visualViewport?.removeEventListener('resize',resize);window.removeEventListener('resize',resize);};
+  },[]);
+  const send=async(message?:OutgoingMessage)=>{
+    if(!conv)return;
+    if(!message&&!canSendMessage(input))return;
+    const m=message??{id:crypto.randomUUID(),sender_id:userId,body:input.trim(),created_at:new Date().toISOString(),read_at:null,state:'sending' as const};
+    if(message?.state==='sending')return;
+    setOutgoing(prev=>[...prev.filter(x=>x.id!==m.id),{...m,state:'sending'}]);if(!message)setInput('');
+    try {
+      const {error}=await supabase.from('messages').insert({id:m.id,conversation_id:id,sender_id:userId,body:m.body}).select('id').single();
+      if(error){
+        // An uncertain network result retries the same ID, never a second message.
+        const {data:existing}=await supabase.from('messages').select('id,body,sender_id').eq('id',m.id).eq('conversation_id',id).maybeSingle();
+        if(!existing||existing.body!==m.body||existing.sender_id!==userId)throw error;
       }
-      if (c.listing_id) {
-        const { data: l } = await supabase.from("listings").select("title").eq("id", c.listing_id).maybeSingle();
-        setListingTitle(l?.title ?? null);
-      }
-
-      const { data: msgs } = await supabase
-        .from("messages")
-        .select("id, sender_id, body, created_at, read_at")
-        .eq("conversation_id", id)
-        .order("created_at", { ascending: true });
-      setMessages((msgs ?? []) as Message[]);
-
-      // Mark unread incoming as read
-      await supabase
-        .from("messages")
-        .update({ read_at: new Date().toISOString() })
-        .eq("conversation_id", id)
-        .neq("sender_id", user.id)
-        .is("read_at", null);
-    })();
-  }, [id, user]);
-
-  useEffect(() => {
-    if (!id) return;
-    const ch = supabase
-      .channel(`thread-${id}`)
-      .on(
-        "postgres_changes",
-        { event: "INSERT", schema: "public", table: "messages", filter: `conversation_id=eq.${id}` },
-        (payload) => {
-          const m = payload.new as Message;
-          setMessages((prev) => (prev.find((x) => x.id === m.id) ? prev : [...prev, m]));
-          if (user && m.sender_id !== user.id) {
-            supabase
-              .from("messages")
-              .update({ read_at: new Date().toISOString() })
-              .eq("id", m.id)
-              .then(() => {});
-          }
-        }
-      )
-      .subscribe();
-    return () => {
-      supabase.removeChannel(ch);
-    };
-  }, [id, user]);
-
-  useEffect(() => {
-    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
-  }, [messages]);
-
-  const send = async () => {
-    if (!input.trim() || !id || !user || sending) return;
-    setSending(true);
-    const body = input.trim();
-    setInput("");
-    const { error } = await supabase
-      .from("messages")
-      .insert({ conversation_id: id, sender_id: user.id, body });
-    if (error) {
-      toast({ title: "تعذّر الإرسال", description: error.message, variant: "destructive" });
-      setInput(body);
-    }
-    setSending(false);
+      await query.refetch();setOutgoing(prev=>prev.filter(x=>x.id!==m.id));client.invalidateQueries({queryKey:['message-inbox',userId]});
+    } catch {setOutgoing(prev=>prev.map(x=>x.id===m.id?{...x,state:'failed'}:x));}
   };
-
-  return (
-    <Layout>
-      <div className="container max-w-3xl mx-auto px-4 py-4 flex flex-col h-[calc(100vh-8rem)]" dir="rtl">
-        <div className="flex items-center gap-2 pb-3 border-b mb-3">
-          <Button variant="ghost" size="icon" onClick={() => navigate("/messages")} aria-label="العودة إلى الرسائل">
-            <ArrowRight className="h-5 w-5" />
-          </Button>
-          <div className="flex-1 min-w-0">
-            <h1 className="font-semibold truncate">محادثة مع {otherName || "مستخدم"}</h1>
-            {listingTitle && conv?.listing_id && (
-              <Link to={`/listing/${conv.listing_id}`} className="text-xs text-primary truncate block">
-                حول: {listingTitle}
-              </Link>
-            )}
-          </div>
-          {conv?.listing_id && conv.buyer_id === user?.id && (
-            <OpenDisputeDialog listingId={conv.listing_id} sellerId={conv.seller_id} />
-          )}
-        </div>
-
-        <div ref={scrollRef} className="flex-1 overflow-y-auto space-y-2 py-2">
-          {messages.length === 0 ? (
-            <div className="text-center text-sm text-muted-foreground py-12">
-              ابدأ المحادثة بإرسال أول رسالة
-            </div>
-          ) : (
-            messages.map((m) => {
-              const mine = m.sender_id === user?.id;
-              return (
-                <div key={m.id} className={cn("flex", mine ? "justify-start" : "justify-end")}>
-                  <div
-                    className={cn(
-                      "max-w-[75%] rounded-2xl px-4 py-2 text-sm whitespace-pre-wrap break-words",
-                      mine
-                        ? "bg-primary text-primary-foreground rounded-tr-sm"
-                        : "bg-muted text-foreground rounded-tl-sm"
-                    )}
-                  >
-                    {m.body}
-                  </div>
-                </div>
-              );
-            })
-          )}
-        </div>
-
-        <div className="border-t pt-3 flex items-end gap-2">
-          <textarea
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
-                e.preventDefault();
-                send();
-              }
-            }}
-            placeholder="اكتب رسالة..."
-            rows={1}
-            className="flex-1 resize-none rounded-lg border border-input bg-background px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring max-h-32"
-            dir="rtl"
-          />
-          <Button size="icon" onClick={send} disabled={!input.trim() || sending} className="rounded-lg">
-            <Send className="h-4 w-4" />
-          </Button>
-        </div>
+  return <Layout hideFooter><div ref={rootRef} className="container max-w-3xl mx-auto px-3 py-3 flex flex-col min-h-0 h-[calc(100dvh-9rem)]" dir="rtl">
+    <div className="flex items-center gap-2 pb-2 border-b shrink-0">
+      <Button asChild variant="ghost" size="icon" aria-label="العودة إلى الرسائل"><Link to="/messages"><ArrowRight className="h-5 w-5"/></Link></Button>
+      <h1 className="font-semibold truncate">{conv?`محادثة مع ${conv.otherName}`:'المحادثة'}</h1>
+    </div>
+    {conversation.isPending?<p role="status" className="py-8 text-muted-foreground">جاري التحميل...</p>:conversation.isError?<p role="alert">تعذّر تحميل المحادثة <Button variant="outline" onClick={()=>conversation.refetch()}>إعادة المحاولة</Button></p>:!conv?<p role="alert" className="py-8">المحادثة غير موجودة أو ليس لديك صلاحية للاطلاع عليها</p>:<>
+      {conv.listing&&<Link to={`/listing/${conv.listing.id}`} className="flex items-center gap-3 py-2 border-b shrink-0">
+        <SignedImage src={conv.listing.images?.[0]} alt={conv.listing.title} className="h-12 w-12 object-cover rounded-md bg-muted"/>
+        <div className="min-w-0"><p className="text-sm font-semibold truncate">{conv.listing.title}</p><p className="text-xs text-primary">{formatPrice(conv.listing.price_ils)}{conv.listing.status!=='available'?' · غير متاح':''}</p></div>
+      </Link>}
+      {conv.listing_id&&<ConversationOffers listingId={conv.listing_id} buyerId={conv.buyer_id} userId={userId} isSeller={conv.isSeller}/>}
+      <div ref={scrollRef} onScroll={()=>{const el=scrollRef.current;if(el){atBottom.current=el.scrollHeight-el.scrollTop-el.clientHeight<80;if(atBottom.current)setNewBelow(false);}}} className="flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-3 py-3" aria-label="رسائل المحادثة">
+        {query.hasNextPage&&<div className="text-center"><Button variant="ghost" size="sm" disabled={query.isFetchingNextPage} onClick={()=>{const el=scrollRef.current;if(el)anchor.current={height:el.scrollHeight,top:el.scrollTop};query.fetchNextPage();}}>تحميل رسائل أقدم</Button></div>}
+        {query.isError&&<p role="alert">تعذّر تحميل الرسائل <Button variant="ghost" onClick={()=>query.refetch()}>إعادة المحاولة</Button></p>}
+        {query.isPending?<p role="status" className="text-center text-muted-foreground">جاري تحميل الرسائل...</p>:!visible.length?<p className="text-center text-sm text-muted-foreground py-8">لا توجد رسائل بعد</p>:visible.map(m=>{
+          const mine=m.sender_id===userId;const local=outgoing.find(x=>x.id===m.id&&!confirmedIds.has(x.id));
+          return <div key={m.id} className={cn('flex',mine?'justify-start':'justify-end')}><div className={cn('max-w-[85%] sm:max-w-[75%] rounded-lg px-3 py-2 text-sm min-w-0',mine?'bg-primary text-primary-foreground':'bg-muted text-foreground')}>
+            <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]" dir="auto">{m.body}</p>
+            <div className="text-[10px] mt-1 flex items-center gap-2 opacity-80"><time dateTime={m.created_at}>{new Date(m.created_at).toLocaleTimeString('ar',{hour:'2-digit',minute:'2-digit'})}</time>{mine&&<span>{local?.state==='sending'?'جاري الإرسال...':local?.state==='failed'?'تعذّر الإرسال':m.read_at?'مقروءة':'تم الإرسال'}</span>}</div>
+            {local?.state==='failed'&&<Button variant="secondary" size="sm" className="mt-2" onClick={()=>send(local)}><RotateCcw className="h-3 w-3 ml-1"/>إعادة الإرسال</Button>}
+          </div></div>;
+        })}
       </div>
-    </Layout>
-  );
-};
-
-export default MessageThread;
+      {newBelow&&<Button variant="secondary" size="sm" onClick={()=>{scrollRef.current?.scrollTo({top:scrollRef.current.scrollHeight});atBottom.current=true;setNewBelow(false);}}><ArrowDown className="h-4 w-4 ml-1"/>رسائل جديدة</Button>}
+      <form className="border-t pt-2 flex items-end gap-2 shrink-0" onSubmit={e=>{e.preventDefault();send();}}>
+        <textarea aria-label="اكتب رسالة" value={input} maxLength={MESSAGE_MAX_LENGTH} onChange={e=>setInput(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing&&window.matchMedia('(pointer:fine)').matches){e.preventDefault();send();}}} placeholder="اكتب رسالة..." rows={2} className="flex-1 min-w-0 resize-none rounded-lg border border-input bg-background px-3 py-2 text-base focus:outline-none focus:ring-2 focus:ring-ring max-h-32" dir="auto"/>
+        <Button type="submit" size="icon" aria-label="إرسال الرسالة" disabled={!canSendMessage(input)} className="shrink-0 h-11 w-11"><Send className="h-4 w-4"/></Button>
+      </form>
+    </>}
+  </div></Layout>;
+}
+export default function MessageThread(){const {id}=useParams();const {user,loading}=useAuth();if(loading||!user||!id)return <Layout hideFooter><Loader2 className="h-6 w-6 animate-spin mx-auto my-12"/></Layout>;return <Thread key={`${user.id}:${id}`} id={id} userId={user.id}/>;}

@@ -269,6 +269,7 @@ export type Database = {
           id: string
           listing_id: string
           notes: string | null
+          offer_id: string | null
           seller_confirmed_shipped_at: string | null
           seller_id: string
           status: Database["public"]["Enums"]["deal_status"]
@@ -284,6 +285,7 @@ export type Database = {
           id?: string
           listing_id: string
           notes?: string | null
+          offer_id?: string | null
           seller_confirmed_shipped_at?: string | null
           seller_id: string
           status?: Database["public"]["Enums"]["deal_status"]
@@ -298,6 +300,7 @@ export type Database = {
           id?: string
           listing_id?: string
           notes?: string | null
+          offer_id?: string | null
           seller_confirmed_shipped_at?: string | null
           seller_id?: string
           status?: Database["public"]["Enums"]["deal_status"]
@@ -309,6 +312,13 @@ export type Database = {
             columns: ["listing_id"]
             isOneToOne: false
             referencedRelation: "listings"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "deals_offer_id_fkey"
+            columns: ["offer_id"]
+            isOneToOne: false
+            referencedRelation: "offers"
             referencedColumns: ["id"]
           },
           {
@@ -1372,6 +1382,23 @@ export type Database = {
         }
         Returns: number
       }
+      conversation_inbox: {
+        Args: { p_limit?: number; p_offset?: number }
+        Returns: {
+          buyer_id: string
+          id: string
+          last_body: string
+          last_message_at: string
+          last_sender: string
+          listing_id: string
+          listing_image: string
+          listing_title: string
+          other_name: string
+          seller_id: string
+          unread_count: number
+        }[]
+      }
+      deal_from_offer: { Args: { p_offer_id: string }; Returns: string }
       get_price_stats: {
         Args: {
           p_brand: string
@@ -1442,6 +1469,10 @@ export type Database = {
       }
       redeem_referral_code: { Args: { p_code: string }; Returns: Json }
       region_key: { Args: { t: string }; Returns: string }
+      respond_offer: {
+        Args: { p_offer_id: string; p_status: string }
+        Returns: undefined
+      }
       search_listings_ranked: {
         Args: {
           p_brand?: string
@@ -1483,6 +1514,14 @@ export type Database = {
           view_count: number
           whatsapp_click_count: number
         }[]
+      }
+      start_conversation: {
+        Args: {
+          p_buyer_id?: string
+          p_listing_id?: string
+          p_seller_id: string
+        }
+        Returns: string
       }
       validate_invite_code: { Args: { p_code: string }; Returns: Json }
     }

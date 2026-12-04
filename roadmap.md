@@ -16,3 +16,10 @@
 - [x] Verify draft recovery, validation, image ordering/retry, and state visibility.
 - [x] Run focused tests and desktop/mobile listing-flow checks.
 - [x] Record verified results and blockers.
+
+# Phase 03 — Messaging & Offers V2
+
+- [ ] Close conversation/message/offer ownership and mutation gaps.
+- [ ] Add reliable paginated messaging, unread previews and retry states.
+- [ ] Connect conversation offers to secure decisions and idempotent deals.
+- [ ] Verify focused rules, live private flows and mobile layout; report results.
