@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
@@ -54,7 +54,7 @@ const DealActions: React.FC<Props> = ({ listingId, sellerId, sellerUserId, price
   const isSellerOfListing = !!user && !!sellerUserId && user.id === sellerUserId;
   const canStart = !!user && !isSellerOfListing;
 
-  const load = async () => {
+  const load = useCallback(async () => {
     if (!user) {
       setLoading(false);
       return;
@@ -69,12 +69,17 @@ const DealActions: React.FC<Props> = ({ listingId, sellerId, sellerUserId, price
       .maybeSingle();
     setDeal((data as Deal) || null);
     setLoading(false);
-  };
+  }, [user, listingId]);
 
   useEffect(() => {
     load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user, listingId]);
+    if (!user) return;
+    const channel = supabase.channel(`listing-deal-${listingId}-${crypto.randomUUID()}`)
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "notifications", filter: `user_id=eq.${user.id}` }, load)
+      .subscribe(status => { if (status === "SUBSCRIBED") load(); });
+    window.addEventListener("focus", load);
+    return () => { supabase.removeChannel(channel); window.removeEventListener("focus", load); };
+  }, [user, listingId, load]);
 
   const start = async () => {
     if (!user) return;

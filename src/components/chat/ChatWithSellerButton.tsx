@@ -29,29 +29,10 @@ export const ChatWithSellerButton: React.FC<Props> = ({ sellerId, sellerUserId, 
     }
     setLoading(true);
     try {
-      // Try to find existing conversation
-      let query = supabase
-        .from("conversations")
-        .select("id")
-        .eq("buyer_id", user.id)
-        .eq("seller_id", sellerId);
-      query = listingId ? query.eq("listing_id", listingId) : query.is("listing_id", null);
-      const { data: existing } = await query.maybeSingle();
-
-      let convId = existing?.id;
-      if (!convId) {
-        const { data: created, error } = await supabase
-          .from("conversations")
-          .insert({
-            buyer_id: user.id,
-            seller_id: sellerId,
-            listing_id: listingId ?? null,
-          })
-          .select("id")
-          .single();
-        if (error) throw error;
-        convId = created.id;
-      }
+      const { data: convId, error } = await supabase.rpc("start_conversation", {
+        p_seller_id: sellerId, p_listing_id: listingId ?? null,
+      });
+      if (error) throw error;
       navigate(`/messages/${convId}`);
     } catch (e: any) {
       toast({ title: "تعذّر فتح المحادثة", description: e.message, variant: "destructive" });

@@ -1463,6 +1463,10 @@ export type Database = {
           model: string
         }[]
       }
+      messaging_unread_count: {
+        Args: Record<PropertyKey, never>
+        Returns: number
+      }
       place_bid: {
         Args: { p_amount: number; p_auction_id: string }
         Returns: Json

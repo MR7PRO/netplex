@@ -16,3 +16,4 @@
 - Listing content creation and editing use the shared submission form; only the atomic approve_submission RPC publishes reviewed content. — Why: avoids duplicate upload pipelines and moderation bypasses.
 - Listing drafts are account- and edit-target-scoped; field saves flush on page exit and image writes are serialized. — Why: navigation and delayed saves must not lose or resurrect drafts.
 - Seller dashboard is available to signed-in submitters, while store operations remain trader/admin-only. — Why: ordinary sellers must recover and manage their own pending submissions.
+- Conversation creation, offer decisions and accepted-offer handoff use the shared authorized RPCs; messaging queries are account-scoped and cursor-paginated. — Why: concurrent requests must not duplicate conversations/deals or expose private history.

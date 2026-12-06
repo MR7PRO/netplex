@@ -158,23 +158,10 @@ const DealDetail: React.FC = () => {
     if (!deal || !user) return;
     setChatBusy(true);
     try {
-      const { data: existing } = await supabase
-        .from("conversations")
-        .select("id")
-        .eq("buyer_id", deal.buyer_id)
-        .eq("seller_id", deal.seller_id)
-        .eq("listing_id", deal.listing_id)
-        .maybeSingle();
-      let convId = existing?.id;
-      if (!convId) {
-        const { data: created, error } = await supabase
-          .from("conversations")
-          .insert({ buyer_id: deal.buyer_id, seller_id: deal.seller_id, listing_id: deal.listing_id })
-          .select("id")
-          .single();
-        if (error) throw error;
-        convId = created.id;
-      }
+      const { data: convId, error } = await supabase.rpc("start_conversation", {
+        p_buyer_id: deal.buyer_id, p_seller_id: deal.seller_id, p_listing_id: deal.listing_id,
+      });
+      if (error) throw error;
       navigate(`/messages/${convId}`);
     } catch (e: unknown) {
       toast.error(e instanceof Error ? e.message : "تعذّر فتح المحادثة");

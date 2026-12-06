@@ -36,15 +36,21 @@ const Deals: React.FC = () => {
       navigate("/auth");
       return;
     }
-    (async () => {
+    let active = true;
+    const load = async () => {
       // RLS already scopes rows to the buyer/seller of each deal.
       const { data } = await supabase
         .from("deals")
         .select("*, listings(title, images)")
         .order("created_at", { ascending: false });
-      setDeals(((data as unknown) as DealWithListing[]) || []);
-      setLoading(false);
-    })();
+      if (active) { setDeals(((data as unknown) as DealWithListing[]) || []); setLoading(false); }
+    };
+    load();
+    const channel = supabase.channel(`deals-list-${user.id}-${crypto.randomUUID()}`)
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "notifications", filter: `user_id=eq.${user.id}` }, load)
+      .subscribe(status => { if (status === "SUBSCRIBED") load(); });
+    window.addEventListener("focus", load);
+    return () => { active = false; supabase.removeChannel(channel); window.removeEventListener("focus", load); };
   }, [user, authLoading, navigate]);
 
   const counts = useMemo(() => {

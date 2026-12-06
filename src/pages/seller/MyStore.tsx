@@ -60,6 +60,8 @@ interface Listing {
 
 interface Offer {
   id: string;
+  listing_id: string;
+  buyer_id: string;
   offer_price_ils: number;
   message: string | null;
   status: string;
@@ -90,6 +92,7 @@ const MyStorePage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [listings, setListings] = useState<Listing[]>([]);
   const [offers, setOffers] = useState<Offer[]>([]);
+  const [offerBusy, setOfferBusy] = useState<string | null>(null);
 
   const [sellerInfo, setSellerInfo] = useState<SellerInfo | null>(null);
   const [stats, setStats] = useState({ totalListings: 0, totalViews: 0, totalSaves: 0, pendingOffers: 0 });
@@ -140,7 +143,7 @@ const MyStorePage: React.FC = () => {
       if (listingIds.length > 0) {
         const { data: offersData } = await supabase
           .from("offers")
-          .select("id, offer_price_ils, message, status, created_at, listing:listings!inner(title, price_ils), buyer:profiles_public!offers_buyer_id_fkey(name)")
+          .select("id, listing_id, buyer_id, offer_price_ils, message, status, created_at, listing:listings!inner(title, price_ils), buyer:profiles_public!offers_buyer_id_fkey(name)")
           .in("listing_id", listingIds)
           .order("created_at", { ascending: false });
         setOffers((offersData as unknown as Offer[]) || []);
@@ -216,11 +219,26 @@ const MyStorePage: React.FC = () => {
   };
 
   const handleOfferAction = async (offerId: string, action: "accepted" | "rejected") => {
-    const { error } = await supabase.from("offers").update({ status: action }).eq("id", offerId);
+    if (offerBusy) return;
+    setOfferBusy(offerId);
+    const { error } = await supabase.rpc("respond_offer", { p_offer_id: offerId, p_status: action });
     if (!error) {
       toast({ title: action === "accepted" ? "تم قبول العرض" : "تم رفض العرض" });
       setOffers(prev => prev.map(o => o.id === offerId ? { ...o, status: action } : o));
+      setStats(prev => ({ ...prev, pendingOffers: Math.max(0, prev.pendingOffers - 1) }));
+    } else {
+      toast({ title: "تعذّر مراجعة العرض", description: "راجع حالة العرض وحاول مرة ثانية", variant: "destructive" });
     }
+    setOfferBusy(null);
+  };
+
+  const openOfferConversation = async (offer: Offer) => {
+    if (!seller || offerBusy) return;
+    setOfferBusy(offer.id);
+    const { data, error } = await supabase.rpc("start_conversation", { p_seller_id: seller.id, p_listing_id: offer.listing_id, p_buyer_id: offer.buyer_id });
+    setOfferBusy(null);
+    if (error) return toast({ title: "تعذّر فتح المحادثة", variant: "destructive" });
+    navigate(`/messages/${data}`);
   };
 
   const getStatusBadge = (status: ListingStatus) => {
@@ -362,12 +380,13 @@ const MyStorePage: React.FC = () => {
                         </div>
                         {offer.status === "pending" ? (
                           <div className="flex gap-2">
-                            <Button size="sm" variant="outline" onClick={() => handleOfferAction(offer.id, "rejected")}><XCircle className="h-4 w-4" /></Button>
-                            <Button size="sm" className="btn-brand" onClick={() => handleOfferAction(offer.id, "accepted")}><CheckCircle className="h-4 w-4" /></Button>
+                            <Button size="sm" variant="outline" disabled={!!offerBusy} aria-label="رفض العرض" onClick={() => handleOfferAction(offer.id, "rejected")}><XCircle className="h-4 w-4" /></Button>
+                            <Button size="sm" className="btn-brand" disabled={!!offerBusy} aria-label="قبول العرض" onClick={() => handleOfferAction(offer.id, "accepted")}><CheckCircle className="h-4 w-4" /></Button>
                           </div>
                         ) : (
                           <Badge variant={offer.status === "accepted" ? "default" : "secondary"} className={offer.status === "accepted" ? "bg-success" : ""}>{offer.status === "accepted" ? "مقبول" : "مرفوض"}</Badge>
                         )}
+                        <Button size="sm" variant="outline" disabled={!!offerBusy} onClick={() => openOfferConversation(offer)}><MessageSquare className="h-4 w-4 ml-1" />المحادثة</Button>
                       </div>
                     </div>
                   ))}

@@ -36,6 +36,12 @@ export function useInbox(userId: string | undefined) {
   });
 }
 
+export function useMessagingUnread(userId: string | undefined) {
+  return useQuery({queryKey:['message-unread',userId],enabled:!!userId,queryFn:async()=>{
+    const {data,error}=await supabase.rpc('messaging_unread_count');if(error)throw error;return Number(data??0);
+  }});
+}
+
 // Unique, scoped channels; recover missed events on reconnect, focus and online.
 export function useMessagingRealtime(userId: string | undefined, roomIds: string[], listingId?: string | null, buyerId?: string) {
   const client = useQueryClient();
@@ -45,18 +51,21 @@ export function useMessagingRealtime(userId: string | undefined, roomIds: string
     let timer: ReturnType<typeof setTimeout> | undefined;
     const refresh = () => { clearTimeout(timer); timer=setTimeout(() => {
       client.invalidateQueries({queryKey:['message-inbox',userId]});
+      client.invalidateQueries({queryKey:['message-unread',userId]});
       for(const id of rooms.split(',').filter(Boolean)) client.invalidateQueries({queryKey:['thread-messages',userId,id]});
       client.invalidateQueries({queryKey:['conversation-offers',userId]});
       client.invalidateQueries({queryKey:['conversation-deals',userId]});
     },150); };
     const channel=supabase.channel(`messaging-${userId}-${crypto.randomUUID()}`);
     for(const id of rooms.split(',').filter(Boolean)) {
-      for (const event of ['INSERT','UPDATE'] as const) channel.on('postgres_changes',{event,schema:'public',table:'messages',filter:`conversation_id=eq.${id}`},refresh);
+      channel.on('postgres_changes',{event:'INSERT',schema:'public',table:'messages',filter:`conversation_id=eq.${id}`},refresh);
+      channel.on('postgres_changes',{event:'UPDATE',schema:'public',table:'messages',filter:`conversation_id=eq.${id}`},refresh);
     }
     // New rooms are announced by private per-user notifications.
     channel.on('postgres_changes',{event:'INSERT',schema:'public',table:'notifications',filter:`user_id=eq.${userId}`},refresh);
     if (listingId && buyerId) {
-      for(const event of ['INSERT','UPDATE'] as const) channel.on('postgres_changes',{event,schema:'public',table:'offers',filter:`listing_id=eq.${listingId}`},refresh);
+      channel.on('postgres_changes',{event:'INSERT',schema:'public',table:'offers',filter:`listing_id=eq.${listingId}`},refresh);
+      channel.on('postgres_changes',{event:'UPDATE',schema:'public',table:'offers',filter:`listing_id=eq.${listingId}`},refresh);
     }
     channel.subscribe(status => { if(status==='SUBSCRIBED') refresh(); });
     window.addEventListener('focus',refresh); window.addEventListener('online',refresh);

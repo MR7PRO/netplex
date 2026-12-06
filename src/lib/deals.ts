@@ -135,11 +135,31 @@ const wrap = async (p: PromiseLike<{ error: { message: string } | null }>): Prom
 };
 
 export const openDeal = async (args: { listingId: string; sellerId: string; buyerId: string; price: number }) => {
+  const { data: accepted, error: offerError } = await supabase.from("offers").select("id")
+    .eq("listing_id", args.listingId).eq("buyer_id", args.buyerId).eq("status", "accepted")
+    .order("created_at", { ascending: false }).limit(1).maybeSingle();
+  if (offerError) return { deal: null, error: offerError.message };
+  if (accepted) {
+    const { data: dealId, error } = await supabase.rpc("deal_from_offer", { p_offer_id: accepted.id });
+    if (error || !dealId) return { deal: null, error: error?.message ?? "تعذّر فتح الصفقة" };
+    return fetchDeal(dealId);
+  }
+  const { data: existing, error: existingError } = await supabase.from("deals").select("*")
+    .eq("listing_id", args.listingId).eq("buyer_id", args.buyerId).eq("seller_id", args.sellerId)
+    .neq("status", "cancelled").order("created_at").limit(1).maybeSingle();
+  if (existingError) return { deal: null, error: existingError.message };
+  if (existing) return { deal: existing as Deal, error: null };
   const { data, error } = await supabase
     .from("deals")
     .insert({ listing_id: args.listingId, seller_id: args.sellerId, buyer_id: args.buyerId, agreed_price_ils: args.price })
     .select("*")
     .single();
+  if (error) {
+    const { data: raced } = await supabase.from("deals").select("*")
+      .eq("listing_id", args.listingId).eq("buyer_id", args.buyerId).eq("seller_id", args.sellerId)
+      .neq("status", "cancelled").order("created_at").limit(1).maybeSingle();
+    if (raced) return { deal: raced as Deal, error: null };
+  }
   return { deal: (data as Deal | null) ?? null, error: error ? error.message : null };
 };
 

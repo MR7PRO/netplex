@@ -16,6 +16,7 @@ import ConversationOffers from '@/components/chat/ConversationOffers';
 function Thread({id,userId}:{id:string;userId:string}) {
   const client=useQueryClient();const conversation=useConversation(id,userId);const conv=conversation.data;
   const query=useThreadMessages(id,userId,!!conv);
+  const refetchMessages=query.refetch;
   const [input,setInput]=useState('');const [outgoing,setOutgoing]=useState<OutgoingMessage[]>([]);const [newBelow,setNewBelow]=useState(false);
   const scrollRef=useRef<HTMLDivElement>(null);const rootRef=useRef<HTMLDivElement>(null);const atBottom=useRef(true);const anchor=useRef<{height:number;top:number}|null>(null);const lastNewest=useRef('');
   useMessagingRealtime(userId,conv?[id]:[],conv?.listing_id,conv?.buyer_id);
@@ -27,14 +28,14 @@ function Thread({id,userId}:{id:string;userId:string}) {
     if(!unreadIds||document.visibilityState!=='visible')return;
     let active=true;
     supabase.from('messages').update({read_at:new Date().toISOString()}).in('id',unreadIds.split(',')).eq('conversation_id',id).neq('sender_id',userId).is('read_at',null).then(({error})=>{
-      if(active&&!error){client.invalidateQueries({queryKey:['thread-messages',userId,id]});client.invalidateQueries({queryKey:['message-inbox',userId]});}
+      if(active&&!error){client.invalidateQueries({queryKey:['thread-messages',userId,id]});client.invalidateQueries({queryKey:['message-inbox',userId]});client.invalidateQueries({queryKey:['message-unread',userId]});}
     });
     return()=>{active=false;};
   },[unreadIds,id,userId,client]);
   useEffect(()=>{
-    const refresh=()=>{if(document.visibilityState==='visible')query.refetch();};
+    const refresh=()=>{if(document.visibilityState==='visible')refetchMessages();};
     document.addEventListener('visibilitychange',refresh);return()=>document.removeEventListener('visibilitychange',refresh);
-  },[query.refetch]);
+  },[refetchMessages]);
   const newest=visible[visible.length-1]?.id??'';
   useLayoutEffect(()=>{
     const el=scrollRef.current;if(!el)return;
@@ -69,7 +70,7 @@ function Thread({id,userId}:{id:string;userId:string}) {
     </div>
     {conversation.isPending?<p role="status" className="py-8 text-muted-foreground">جاري التحميل...</p>:conversation.isError?<p role="alert">تعذّر تحميل المحادثة <Button variant="outline" onClick={()=>conversation.refetch()}>إعادة المحاولة</Button></p>:!conv?<p role="alert" className="py-8">المحادثة غير موجودة أو ليس لديك صلاحية للاطلاع عليها</p>:<>
       {conv.listing&&<Link to={`/listing/${conv.listing.id}`} className="flex items-center gap-3 py-2 border-b shrink-0">
-        <SignedImage src={conv.listing.images?.[0]} alt={conv.listing.title} className="h-12 w-12 object-cover rounded-md bg-muted"/>
+        <div className="h-12 w-12 shrink-0 overflow-hidden rounded-md bg-muted"><SignedImage src={conv.listing.images?.[0]} alt={conv.listing.title} width={48} height={48} className="h-full w-full object-cover"/></div>
         <div className="min-w-0"><p className="text-sm font-semibold truncate">{conv.listing.title}</p><p className="text-xs text-primary">{formatPrice(conv.listing.price_ils)}{conv.listing.status!=='available'?' · غير متاح':''}</p></div>
       </Link>}
       {conv.listing_id&&<ConversationOffers listingId={conv.listing_id} buyerId={conv.buyer_id} userId={userId} isSeller={conv.isSeller}/>}

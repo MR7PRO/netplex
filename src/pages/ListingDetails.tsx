@@ -293,17 +293,17 @@ const ListingDetailsPage: React.FC = () => {
     }
 
     setSubmittingOffer(true);
-    const { error } = await supabase.from("offers").insert({
+    const { data: submittedOffer, error } = await supabase.from("offers").insert({
       listing_id: listing.id,
       buyer_id: user.id,
       offer_price_ils: price,
       message: offerMessage || null,
-    });
+    }).select("status").single();
 
     if (error) {
       brandToast.error("حدث خطأ", { description: "يرجى المحاولة لاحقاً" });
     } else {
-      brandToast.success("تم إرسال العرض بنجاح");
+      brandToast.success(submittedOffer?.status === "accepted" ? "تم قبول عرضك" : submittedOffer?.status === "rejected" ? "تم رفض العرض تلقائياً" : "تم إرسال العرض بنجاح");
       haptic("success");
       setOfferDialogOpen(false);
       setOfferPrice("");
