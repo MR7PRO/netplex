@@ -19,7 +19,8 @@
 
 # Phase 03 — Messaging & Offers V2
 
-- [ ] Close conversation/message/offer ownership and mutation gaps.
-- [ ] Add reliable paginated messaging, unread previews and retry states.
-- [ ] Connect conversation offers to secure decisions and idempotent deals.
-- [ ] Verify focused rules, live private flows and mobile layout; report results.
+- [x] Close conversation/message/offer ownership and mutation gaps.
+- [x] Add reliable paginated messaging, unread previews and retry states.
+- [x] Connect conversation offers to secure decisions and idempotent deals.
+- [x] Verify rollback-only server rules, focused regressions and simulated mobile/desktop UI flows; record results.
+- [ ] Verify persisted two-account messaging and Realtime reconnect end-to-end. Blocker: private test messages cannot be removed through the app, and test-account rules prohibit SQL cleanup; no persistent fixtures were left.

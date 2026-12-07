@@ -34,8 +34,8 @@ export const ChatWithSellerButton: React.FC<Props> = ({ sellerId, sellerUserId, 
       });
       if (error) throw error;
       navigate(`/messages/${convId}`);
-    } catch (e: any) {
-      toast({ title: "تعذّر فتح المحادثة", description: e.message, variant: "destructive" });
+    } catch {
+      toast({ title: "تعذّر فتح المحادثة", description: "يرجى المحاولة مرة ثانية", variant: "destructive" });
     } finally {
       setLoading(false);
     }

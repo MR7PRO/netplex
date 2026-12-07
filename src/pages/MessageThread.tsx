@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import Layout from '@/components/layout/Layout';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
@@ -10,14 +10,17 @@ import { cn } from '@/lib/utils';
 import { SignedImage } from '@/components/SignedImage';
 import { formatPrice } from '@/lib/constants';
 import { useConversation, useThreadMessages, useMessagingRealtime } from '@/hooks/useMessaging';
-import { canSendMessage, mergeMessages, MESSAGE_MAX_LENGTH, type OutgoingMessage } from '@/lib/messaging';
+import { canSendMessage, mergeMessages, MESSAGE_MAX_LENGTH, type OutgoingMessage, type ThreadMessage } from '@/lib/messaging';
 import ConversationOffers from '@/components/chat/ConversationOffers';
+import OpenDisputeDialog from '@/components/disputes/OpenDisputeDialog';
 
 function Thread({id,userId}:{id:string;userId:string}) {
   const client=useQueryClient();const conversation=useConversation(id,userId);const conv=conversation.data;
   const query=useThreadMessages(id,userId,!!conv);
   const refetchMessages=query.refetch;
   const [input,setInput]=useState('');const [outgoing,setOutgoing]=useState<OutgoingMessage[]>([]);const [newBelow,setNewBelow]=useState(false);
+  const activeRef=useRef(true);
+  useEffect(()=>{activeRef.current=true;return()=>{activeRef.current=false;};},[]);
   const scrollRef=useRef<HTMLDivElement>(null);const rootRef=useRef<HTMLDivElement>(null);const atBottom=useRef(true);const anchor=useRef<{height:number;top:number}|null>(null);const lastNewest=useRef('');
   useMessagingRealtime(userId,conv?[id]:[],conv?.listing_id,conv?.buyer_id);
   const messages=mergeMessages(query.data?.pages??[]);
@@ -40,11 +43,12 @@ function Thread({id,userId}:{id:string;userId:string}) {
   useLayoutEffect(()=>{
     const el=scrollRef.current;if(!el)return;
     if(anchor.current&&!query.isFetchingNextPage){el.scrollTop=anchor.current.top+el.scrollHeight-anchor.current.height;anchor.current=null;}
+    else if(atBottom.current&&outgoing.length){el.scrollTop=el.scrollHeight;setNewBelow(false);}
     else if(newest!==lastNewest.current){if(atBottom.current||outgoing.some(m=>m.id===newest)){el.scrollTop=el.scrollHeight;setNewBelow(false);}else setNewBelow(true);}
     lastNewest.current=newest;
   },[newest,visible.length,query.isFetchingNextPage,outgoing]);
   useEffect(()=>{
-    const resize=()=>{const el=rootRef.current;if(!el)return;const height=window.visualViewport?.height??window.innerHeight;el.style.height=`${Math.max(250,height-el.getBoundingClientRect().top-(window.innerWidth<768?72:12))}px`;if(atBottom.current&&scrollRef.current)scrollRef.current.scrollTop=scrollRef.current.scrollHeight;};
+    const resize=()=>{const el=rootRef.current;if(!el)return;const height=window.visualViewport?.height??window.innerHeight;el.style.height=`${Math.max(140,height-el.getBoundingClientRect().top-(window.innerWidth<768?72:12))}px`;if(window.innerWidth<768&&height<620)el.querySelector('details')?.removeAttribute('open');if(atBottom.current&&scrollRef.current)scrollRef.current.scrollTop=scrollRef.current.scrollHeight;};
     resize();window.visualViewport?.addEventListener('resize',resize);window.addEventListener('resize',resize);return()=>{window.visualViewport?.removeEventListener('resize',resize);window.removeEventListener('resize',resize);};
   },[]);
   const send=async(message?:OutgoingMessage)=>{
@@ -54,19 +58,26 @@ function Thread({id,userId}:{id:string;userId:string}) {
     if(message?.state==='sending')return;
     setOutgoing(prev=>[...prev.filter(x=>x.id!==m.id),{...m,state:'sending'}]);if(!message)setInput('');
     try {
-      const {error}=await supabase.from('messages').insert({id:m.id,conversation_id:id,sender_id:userId,body:m.body}).select('id').single();
+      const {data,error}=await supabase.from('messages').insert({id:m.id,conversation_id:id,sender_id:userId,body:m.body}).select('id,sender_id,body,created_at,read_at').single();
+      let confirmed=data;
       if(error){
         // An uncertain network result retries the same ID, never a second message.
-        const {data:existing}=await supabase.from('messages').select('id,body,sender_id').eq('id',m.id).eq('conversation_id',id).maybeSingle();
+        const {data:existing}=await supabase.from('messages').select('id,body,sender_id,created_at,read_at').eq('id',m.id).eq('conversation_id',id).maybeSingle();
         if(!existing||existing.body!==m.body||existing.sender_id!==userId)throw error;
+        confirmed=existing;
       }
-      await query.refetch();setOutgoing(prev=>prev.filter(x=>x.id!==m.id));client.invalidateQueries({queryKey:['message-inbox',userId]});
+      if(!confirmed)throw new Error('Message confirmation missing');
+      if(!activeRef.current)return;
+      const saved=confirmed;
+      client.setQueryData<InfiniteData<ThreadMessage[]>>(['thread-messages',userId,id],prev=>prev?{...prev,pages:[[saved,...prev.pages[0].filter(x=>x.id!==saved.id)],...prev.pages.slice(1)]}:{pages:[[saved]],pageParams:[null]});
+      setOutgoing(prev=>prev.filter(x=>x.id!==m.id));query.refetch();client.invalidateQueries({queryKey:['message-inbox',userId]});
     } catch {setOutgoing(prev=>prev.map(x=>x.id===m.id?{...x,state:'failed'}:x));}
   };
   return <Layout hideFooter><div ref={rootRef} className="container max-w-3xl mx-auto px-3 py-3 flex flex-col min-h-0 h-[calc(100dvh-9rem)]" dir="rtl">
     <div className="flex items-center gap-2 pb-2 border-b shrink-0">
       <Button asChild variant="ghost" size="icon" aria-label="العودة إلى الرسائل"><Link to="/messages"><ArrowRight className="h-5 w-5"/></Link></Button>
-      <h1 className="font-semibold truncate">{conv?`محادثة مع ${conv.otherName}`:'المحادثة'}</h1>
+      <h1 className="font-semibold truncate flex-1 min-w-0">{conv?`محادثة مع ${conv.otherName}`:'المحادثة'}</h1>
+      {conv?.listing_id&&conv.buyer_id===userId&&<OpenDisputeDialog listingId={conv.listing_id} sellerId={conv.seller_id}/>}
     </div>
     {conversation.isPending?<p role="status" className="py-8 text-muted-foreground">جاري التحميل...</p>:conversation.isError?<p role="alert">تعذّر تحميل المحادثة <Button variant="outline" onClick={()=>conversation.refetch()}>إعادة المحاولة</Button></p>:!conv?<p role="alert" className="py-8">المحادثة غير موجودة أو ليس لديك صلاحية للاطلاع عليها</p>:<>
       {conv.listing&&<Link to={`/listing/${conv.listing.id}`} className="flex items-center gap-3 py-2 border-b shrink-0">

@@ -386,8 +386,8 @@ const MyStorePage: React.FC = () => {
                         ) : (
                           <Badge variant={offer.status === "accepted" ? "default" : "secondary"} className={offer.status === "accepted" ? "bg-success" : ""}>{offer.status === "accepted" ? "مقبول" : "مرفوض"}</Badge>
                         )}
-                        <Button size="sm" variant="outline" disabled={!!offerBusy} onClick={() => openOfferConversation(offer)}><MessageSquare className="h-4 w-4 ml-1" />المحادثة</Button>
                       </div>
+                      <Button size="sm" variant="outline" className="mt-3" disabled={!!offerBusy} onClick={() => openOfferConversation(offer)}><MessageSquare className="h-4 w-4 ml-1" />المحادثة</Button>
                     </div>
                   ))}
                 </div>
