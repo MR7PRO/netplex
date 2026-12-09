@@ -1367,6 +1367,10 @@ export type Database = {
       }
     }
     Functions: {
+      advance_deal: {
+        Args: { p_action: string; p_deal_id: string }
+        Returns: Json
+      }
       approve_submission: {
         Args: { p_edits?: Json; p_notes?: string; p_submission_id: string }
         Returns: string
@@ -1399,6 +1403,7 @@ export type Database = {
         }[]
       }
       deal_from_offer: { Args: { p_offer_id: string }; Returns: string }
+      finalize_auction: { Args: { p_auction_id: string }; Returns: Json }
       get_price_stats: {
         Args: {
           p_brand: string

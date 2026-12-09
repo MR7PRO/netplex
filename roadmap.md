@@ -24,3 +24,10 @@
 - [x] Connect conversation offers to secure decisions and idempotent deals.
 - [x] Verify rollback-only server rules, focused regressions and simulated mobile/desktop UI flows; record results.
 - [ ] Verify persisted two-account messaging and Realtime reconnect end-to-end. Blocker: private test messages cannot be removed through the app, and test-account rules prohibit SQL cleanup; no persistent fixtures were left.
+
+# Phase 04 — Auctions & Transaction Integrity V2
+
+- [ ] Audit auction bidding, expiry, listing sale state, deals, disputes and notifications.
+- [ ] Fix only verified integrity defects with backward-compatible server rules and focused client changes.
+- [ ] Test unauthorized, repeated and concurrent requests using rollback-only isolated fixtures.
+- [ ] Run focused regressions and production checks; record results and blockers.

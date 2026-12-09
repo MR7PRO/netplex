@@ -120,6 +120,13 @@
       "when": 1796627383481,
       "tag": "0016_offer_status_invariant_and_phase03_checks",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796839427582,
+      "tag": "0017_auction_transaction_integrity_v2",
+      "breakpoints": true
     }
   ]
 }
